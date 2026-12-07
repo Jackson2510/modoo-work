@@ -2380,34 +2380,6 @@
               </div>
             ` : ''}
 
-            ${state.landingStep === 'trainer_pick' ? `
-              <div class="modal-enter bg-white rounded-3xl shadow-sm border border-slate-200/80 p-5 sm:p-6 space-y-4">
-                <div class="flex items-center justify-between">
-                  <div class="flex items-center gap-3">
-                    <button onclick="state.landingStep='category'; render();" class="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center"><i class="fa-solid fa-arrow-left text-sm"></i></button>
-                    <div>
-                      <h2 class="text-lg font-extrabold text-slate-900">트레이너 로그인</h2>
-                      <p class="text-xs text-slate-500">지점 선택 없이 바로 입장합니다</p>
-                    </div>
-                  </div>
-                  <button onclick="openTrainerRegisterModal()" class="px-3 py-1.5 rounded-xl bg-violet-600 text-white text-xs font-bold">+ 신규 등록</button>
-                </div>
-                <div class="space-y-2">
-                  ${state.data.trainers.map(tr => `
-                    <button onclick="loginAsTrainer('${tr.id}')" class="w-full p-3.5 rounded-2xl border border-slate-200 hover:border-violet-500 flex items-center justify-between transition group">
-                      <div class="flex items-center gap-3">
-                        <div class="w-9 h-9 rounded-full bg-violet-100 text-violet-700 font-extrabold text-sm flex items-center justify-center shrink-0">
-                          ${escapeHtml(tr.name.slice(0, 1))}
-                        </div>
-                        <span class="font-extrabold text-slate-900 text-sm">${escapeHtml(tr.name)} 트레이너</span>
-                      </div>
-                      <span class="px-3 py-1.5 rounded-xl bg-violet-50 group-hover:bg-violet-600 group-hover:text-white text-violet-700 text-xs font-bold transition">입장</span>
-                    </button>
-                  `).join('')}
-                </div>
-              </div>
-            ` : ''}
-
             ${state.landingStep === 'admin_pin' ? `
               <div class="modal-enter bg-white rounded-3xl shadow-sm border border-slate-200/80 p-6">
                 <div class="flex items-center gap-3 mb-5">
@@ -2775,6 +2747,247 @@
               <span class="px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 text-[11px] font-bold">트레이너</span>
             </div>
             <button onclick="logout()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold">역할 전환 / 로그아웃</button>
+          </div>
+        </header>
+
+        <main class="flex-1 px-4 py-4 space-y-4">
+          ${renderPaymentBanners(tr.id, 'trainer')}
+
+          ${!tr.hireDate ? `
+            <button onclick="openDetailedProfileModal('trainer', '${tr.id}', false)"
+              class="w-full bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-2xl p-3.5 flex items-center justify-between text-left transition">
+              <div class="flex items-center gap-2.5">
+                <span class="w-8 h-8 rounded-xl bg-amber-200 text-amber-800 flex items-center justify-center text-sm shrink-0"><i class="fa-solid fa-calendar-plus"></i></span>
+                <div>
+                  <div class="text-xs sm:text-sm font-extrabold text-amber-900">입사날짜를 적어주세요!</div>
+                  <div class="text-[11px] text-amber-700">상세정보 등록하기를 눌러 입사날짜·연락처·계좌를 확인하세요.</div>
+                </div>
+              </div>
+              <span class="px-2.5 py-1.5 rounded-xl bg-amber-500 text-white text-xs font-extrabold shrink-0">등록하기</span>
+            </button>
+          ` : ''}
+
+          <!-- Trainer Top Summary Card -->
+          <section class="bg-white rounded-3xl p-4 sm:p-5 shadow-xs border border-slate-200/70 space-y-3.5">
+            <div class="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="text-lg font-extrabold text-slate-900">${escapeHtml(tr.name)} 트레이너</span>
+                </div>
+                <div class="text-[11px] font-semibold text-slate-600 mt-1 space-y-0.5">
+                  <div><i class="fa-solid fa-building-columns text-slate-400 w-4"></i>${escapeHtml(tr.bankName)} ${escapeHtml(tr.accountNumber)}</div>
+                  <div>
+                    <i class="fa-solid fa-phone text-slate-400 w-4"></i>${escapeHtml(tr.phone || '전화번호 미등록')}
+                    <span class="mx-1.5 text-slate-300">|</span>
+                    <i class="fa-regular fa-calendar text-slate-400 mr-1"></i>입사: <strong class="${tr.hireDate ? 'text-slate-700' : 'text-rose-500'}">${escapeHtml(tr.hireDate || '입사날짜 미등록')}</strong>
+                  </div>
+                </div>
+              </div>
+              <button onclick="openDetailedProfileModal('trainer', '${tr.id}', false)"
+                class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center gap-1.5 shrink-0">
+                <i class="fa-solid fa-id-card"></i> 상세정보 등록/수정하기
+              </button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <div class="bg-violet-50/70 rounded-2xl p-3">
+                <div class="text-[11px] font-bold text-violet-600">이번달 수업 횟수</div>
+                <div class="text-base sm:text-lg font-extrabold text-violet-800 mt-0.5">${calc.totalCount}회</div>
+              </div>
+              <div class="bg-slate-50 rounded-2xl p-3">
+                <div class="text-[11px] font-bold text-slate-500">이번달 예상 수업료</div>
+                <div class="text-base sm:text-lg font-extrabold text-slate-900 mt-0.5">${formatWon(calc.totalFee)}</div>
+              </div>
+            </div>
+
+            <div class="text-[11px] text-slate-500 flex items-center gap-1.5 pt-2 border-t border-slate-100">
+              <i class="fa-regular fa-calendar-check text-violet-500"></i>
+              <span>트레이너 수업료 정산일은 매달 <strong>10일</strong>입니다. 주말·공휴일이 끼어있으면 그 뒤에 입금됩니다.</span>
+            </div>
+          </section>
+
+          ${renderAttendanceCard('trainer', tr.id)}
+
+          <!-- Trainer Members Section -->
+          <section class="bg-white rounded-3xl p-4 sm:p-5 shadow-xs border border-slate-200/70 space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-extrabold text-slate-900">담당 회원 관리 (${myMembers.length}명)</h2>
+              <button onclick="openMemberRegisterModal('${tr.id}')" class="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-extrabold">+ 회원 등록하기</button>
+            </div>
+            ${myMembers.length > 0 ? `
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                ${myMembers.map(m => `
+                  <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200/70 flex items-center justify-between">
+                    <div>
+                      <div class="text-sm font-extrabold text-slate-900">${escapeHtml(m.name)}</div>
+                      <div class="text-[11px] text-slate-500 mt-0.5">가입 ${formatWon(m.packageAmount)} · 1회 ${formatWon(m.sessionFee)}</div>
+                    </div>
+                    <span class="px-2.5 py-1 rounded-xl bg-violet-100 text-violet-700 text-xs font-extrabold">
+                      ${getMemberCompletedCount(m.id)}${m.totalSessions ? `/${m.totalSessions}` : ''}회
+                    </span>
+                  </div>
+                `).join('')}
+              </div>
+            ` : `<div class="text-xs text-slate-400 bg-slate-50 rounded-2xl p-4 text-center">등록된 회원이 없습니다. 위 버튼을 눌러 회원을 등록하세요.</div>`}
+          </section>
+
+          <!-- Trainer Session Calendar -->
+          <section class="bg-white rounded-3xl p-4 sm:p-5 shadow-xs border border-slate-200/70">
+            <div class="flex items-center justify-between mb-4">
+              <div class="flex items-center gap-2">
+                <button onclick="changeMonth(-1)" class="w-8 h-8 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center"><i class="fa-solid fa-chevron-left text-xs"></i></button>
+                <h2 class="text-base font-extrabold text-slate-900 px-1">${state.currentYear}년 ${state.currentMonth}월 수업</h2>
+                <button onclick="changeMonth(1)" class="w-8 h-8 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center"><i class="fa-solid fa-chevron-right text-xs"></i></button>
+              </div>
+              <span class="text-[11px] text-slate-400">날짜를 눌러 수업 기록</span>
+            </div>
+            <div class="grid grid-cols-7 gap-1 mb-1.5">
+              ${weekdays.map((w, i) => `<div class="text-center text-[11px] font-bold ${i===0?'text-rose-500':i===6?'text-blue-500':'text-slate-400'}">${w}</div>`).join('')}
+            </div>
+            <div class="grid grid-cols-7 gap-1">${calendarCells}</div>
+
+            ${calc.sessions.length > 0 ? `
+              <div class="mt-4 pt-4 border-t border-slate-100 space-y-2">
+                <div class="text-xs font-extrabold text-slate-700 mb-1">이번달 수업 내역 (${calc.sessions.length}건)</div>
+                ${calc.sessions.map(s => `
+                  <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200/60 flex items-center justify-between text-xs">
+                    <div>
+                      <span class="font-bold text-slate-400 mr-1.5">${s.date.slice(5)}</span>
+                      <span class="font-extrabold text-slate-900">${escapeHtml(s.memberName)}</span>
+                      <span class="px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 font-bold ml-1">${s.sessionNumber}회차</span>
+                    </div>
+                    <div class="flex items-center gap-2.5">
+                      <span class="font-extrabold text-slate-800">${formatWon(s.sessionFee)}</span>
+                      <button onclick="deleteSessionLog('${s.id}')" class="text-slate-400 hover:text-rose-600"><i class="fa-regular fa-trash-can"></i></button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+          </section>
+        </main>
+      `;
+    }
+
+    /**
+     * ============================================================================
+     * VIEW 4: Admin Dashboard & Unified Template Editor (Slots 1, 2, 3)
+     * ============================================================================
+     */
+    function renderAdminTemplatesTab() {
+      const slot = state.adminEditTemplateSlot || '1';
+      const tpl = getTemplateObj(slot);
+      const isGlobalActive = state.data.activeGlobalTemplate === slot;
+
+      return `
+        <section class="bg-white rounded-3xl p-5 border border-slate-200/80 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base font-extrabold text-slate-900">통합 업무일지 양식 관리 (1·2·3)</h3>
+              <p class="text-xs text-slate-500 mt-0.5">양식을 자유롭게 편집·저장하고 전체 직원에게 즉시 적용할 수 있습니다.</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-xl bg-blue-50 text-blue-700 text-xs font-extrabold">
+              현재 전체 기본: 양식 ${state.data.activeGlobalTemplate}
+            </span>
+          </div>
+
+          <!-- Slot Selector (1, 2, 3) -->
+          <div class="grid grid-cols-3 gap-2 bg-slate-100 p-1.5 rounded-2xl">
+            ${['1', '2', '3'].map(s => `
+              <button onclick="state.adminEditTemplateSlot='${s}'; render();"
+                class="py-2.5 px-2 rounded-xl text-xs font-extrabold transition
+                  ${slot === s ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-500 hover:text-slate-800'}">
+                양식 ${s} ${state.data.activeGlobalTemplate === s ? '★' : ''}
+              </button>
+            `).join('')}
+          </div>
+
+          <!-- Template Name & Apply to All -->
+          <div class="space-y-2.5 bg-slate-50 p-4 rounded-2xl border border-slate-200/70">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-500 mb-1">양식 ${slot} 이름</label>
+              <input type="text" value="${escapeHtml(tpl.name)}" onchange="updateTemplateName('${slot}', this.value); showToast('양식 이름이 저장되었습니다.'); render();"
+                class="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-extrabold text-slate-900">
+            </div>
+            <button onclick="applyTemplateToAllStaff('${slot}')"
+              class="w-full py-3 rounded-xl font-extrabold text-xs sm:text-sm transition flex items-center justify-center gap-1.5
+                ${isGlobalActive ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-blue-600 hover:bg-blue-700 text-white'}">
+              <i class="fa-solid fa-check-double"></i>
+              ${isGlobalActive ? `양식 ${slot} 전체 직원 적용 중 (다시 일괄 적용)` : `전체 직원에게 [양식 ${slot}] 적용하기`}
+            </button>
+          </div>
+
+          <!-- Checklist Items Editor -->
+          <div class="space-y-2">
+            <div class="text-xs font-extrabold text-slate-700">체크 항목 목록 (${tpl.items.length}개)</div>
+            ${tpl.items.map((item, idx) => `
+              <div class="p-3 rounded-2xl border ${item.highlight ? 'border-cyan-300 bg-cyan-50/40' : 'border-slate-200/80 bg-white'} space-y-2">
+                <div class="flex items-center gap-2">
+                  <span class="text-[11px] font-extrabold text-slate-400 w-5 text-center">${idx + 1}</span>
+                  <input type="text" value="${escapeHtml(item.cat)}" onchange="updateTemplateItemField('${slot}', ${idx}, 'cat', this.value)"
+                    placeholder="분류" class="w-24 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-700">
+                  <button onclick="toggleTemplateItemHighlight('${slot}', ${idx})"
+                    class="px-2 py-1.5 rounded-lg text-[11px] font-bold ${item.highlight ? 'bg-cyan-500 text-white' : 'bg-slate-100 text-slate-500'}">강조</button>
+                  <div class="flex-1"></div>
+                  <button onclick="moveTemplateItem('${slot}', ${idx}, -1)" class="w-7 h-7 rounded-lg bg-slate-100 text-slate-600 text-xs flex items-center justify-center"><i class="fa-solid fa-chevron-up"></i></button>
+                  <button onclick="moveTemplateItem('${slot}', ${idx}, 1)" class="w-7 h-7 rounded-lg bg-slate-100 text-slate-600 text-xs flex items-center justify-center"><i class="fa-solid fa-chevron-down"></i></button>
+                  <button onclick="deleteTemplateItem('${slot}', ${idx})" class="w-7 h-7 rounded-lg bg-rose-50 text-rose-600 text-xs flex items-center justify-center"><i class="fa-regular fa-trash-can"></i></button>
+                </div>
+                <input type="text" value="${escapeHtml(item.text)}" onchange="updateTemplateItemField('${slot}', ${idx}, 'text', this.value)"
+                  class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:bg-white">
+              </div>
+            `).join('')}
+          </div>
+
+          <!-- Add New Item Form -->
+          <div class="p-3.5 rounded-2xl bg-blue-50/50 border border-blue-200/70 space-y-2">
+            <div class="text-xs font-extrabold text-blue-800">+ 새 업무 항목 추가</div>
+            <div class="flex gap-2">
+              <input type="text" id="new-tpl-cat" placeholder="분류 (예: 청소)" class="w-24 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold">
+              <input type="text" id="new-tpl-text" placeholder="추가할 업무 내용을 입력하세요" class="flex-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold">
+            </div>
+            <button onclick="addTemplateItem('${slot}')" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold">항목 추가하기</button>
+          </div>
+        </section>
+      `;
+    }
+
+    function renderAdminDashboard() {
+      const curYear = state.currentYear;
+      const curMonth = state.currentMonth;
+      const prev = getPrevMonth(curYear, curMonth);
+      const filteredStaff = state.adminBranchFilter === 'all'
+        ? state.data.staffList
+        : state.data.staffList.filter(s => s.branchId === state.adminBranchFilter);
+      const today = getTodayDateStr();
+      const todayPhotos = (state.data.checkinPhotos || []).filter(p => p.date === today);
+
+      const adminTabs = [
+        { id: 'payroll', label: '💰 급여 정산' },
+        { id: 'templates', label: '📋 통합양식(1·2·3)' },
+        { id: 'worklogs', label: '📝 업무일지·시제' },
+        { id: 'photos', label: `📸 출근사진(${todayPhotos.length})` },
+        { id: 'settings', label: '⚙️ 설정' }
+      ];
+
+      return `
+        <header class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/70 px-4 pt-3 pb-2.5 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <div class="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-extrabold text-xs"><i class="fa-solid fa-shield-halved"></i></div>
+              <span class="font-extrabold text-slate-900">모두의 근무</span>
+              <span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[11px] font-bold">관리자</span>
+            </div>
+            <button onclick="logout()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold">역할 전환 / 로그아웃</button>
+          </div>
+          <div class="flex gap-1.5 overflow-x-auto pb-0.5">
+            ${adminTabs.map(t => `
+              <button onclick="state.adminTab='${t.id}'; render();"
+                class="px-3 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap transition
+                  ${state.adminTab === t.id ? 'bg-slate-900 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
+                ${t.label}
+              </button>
+            `).join('')}
           </div>
         </header>
 
