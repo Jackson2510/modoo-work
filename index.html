@@ -1,0 +1,3208 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>모두의 근무 - 스마트 출퇴근 · 업무일지 · 급여</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Pretendard Font -->
+  <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <!-- Firebase Compat SDKs (Optional: activates automatically when FIREBASE_CONFIG is filled) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <style>
+    body {
+      font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, 'Noto Sans KR', sans-serif;
+      background-color: #F4F6F9;
+      color: #191F28;
+      -webkit-tap-highlight-color: transparent;
+      padding-bottom: 68px; /* Persistent bottom clock bar safe area */
+    }
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #D1D6DB; border-radius: 9999px; }
+    .calendar-cell {
+      min-height: 64px;
+      transition: all 0.12s ease;
+    }
+    @media (min-width: 640px) {
+      .calendar-cell { min-height: 78px; }
+    }
+    .calendar-cell:active { transform: scale(0.96); }
+    .modal-enter {
+      animation: modalFadeIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes modalFadeIn {
+      from { opacity: 0; transform: translateY(12px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .kakao-btn {
+      background-color: #FEE500;
+      color: #191919;
+    }
+    .kakao-btn:hover {
+      background-color: #F5DC00;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-blue-100 selection:text-blue-900">
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none w-full max-w-sm px-4"></div>
+
+  <!-- Main App Container -->
+  <div id="app" class="flex-1 flex flex-col w-full max-w-3xl mx-auto"></div>
+
+  <!-- Modal Root -->
+  <div id="modal-root"></div>
+
+  <!-- Persistent Bottom Clock Bar (Hours & Minutes ONLY - No Seconds) -->
+  <footer class="fixed bottom-0 inset-x-0 z-30 bg-slate-900/95 backdrop-blur-md text-white border-t border-slate-800 px-4 py-2.5 shadow-2xl">
+    <div class="max-w-3xl mx-auto flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <span id="sync-status-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" title="저장 상태"></span>
+        <span class="text-xs font-extrabold tracking-tight text-slate-200">모두의 근무</span>
+        <span id="sync-status-label" class="text-[10px] font-bold text-slate-400 hidden sm:inline">로컬 저장</span>
+      </div>
+      <div id="persistent-bottom-clock" class="text-xs sm:text-sm font-extrabold text-white tabular-nums tracking-tight">
+        --:--
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    /**
+     * ============================================================================
+     * [GitHub / Vercel 배포 설정] Firebase Firestore 연동 (선택 사항)
+     * - 아래 FIREBASE_CONFIG에 본인 Firebase 프로젝트 값을 입력하면
+     *   모든 직원·트레이너·관리자 기기 간 데이터가 실시간으로 자동 동기화됩니다.
+     * - 비워두면(기본값) 자동으로 브라우저 localStorage 모드로 안전하게 작동합니다.
+     * ============================================================================
+     */
+    const FIREBASE_CONFIG = {
+      apiKey: "",
+      authDomain: "",
+      projectId: "",
+      storageBucket: "",
+      messagingSenderId: "",
+      appId: ""
+    };
+
+    const FIRESTORE_DOC_PATH = 'modoo_work_app/shared_state_v4';
+    const STORAGE_KEY = 'modoo_work_v4_data';
+    const SESSION_KEY = 'modoo_work_v4_session';
+
+    let firestoreDb = null;
+    let isFirebaseReady = false;
+    let isRemoteSyncing = false;
+
+    /**
+     * ============================================================================
+     * Default Unified Work-Log Templates (Slots 1, 2, 3) & Cash Denominations
+     * ============================================================================
+     */
+    function getDefaultTemplates() {
+      return {
+        '1': {
+          id: '1',
+          name: '양식 1 (청대점 마감 15항목)',
+          items: [
+            { id: 't1_1', cat: '필수', text: '출근시 오름 청대방 카톡내용 정독하고 해당하는 부분 V 체크', highlight: true },
+            { id: 't1_2', cat: '필수', text: '세탁기 건조기 필터 청소하고 사진찍어 올리기', highlight: true },
+            { id: 't1_3', cat: '필수', text: '탈의실 샤워실 청소후 (머리카락 먼지 쓰레기 샤워도구 버리기) 30분 이내 사진찍어 올리기', highlight: true },
+            { id: 't1_4', cat: '청소', text: '여자 샤워장 정리/청소 (출근 30분 이내 사진으로 보고)', highlight: false },
+            { id: 't1_5', cat: '청소', text: '여자 화장실 정리/청소/체크 휴지통 50%이상 차 있으면 바로 비우기', highlight: false },
+            { id: 't1_6', cat: '출입구', text: '정문 출입구 청소 출고 닦기 / 키오스크 닦기, 출입문 깨끗하게 닦기 (사진보고)', highlight: false },
+            { id: 't1_7', cat: '위생', text: '커피머신 정수기 전자렌지 물걸레로 깨끗하게 닦기', highlight: false },
+            { id: 't1_8', cat: '기구', text: '기구를 4개 닦고 아래에 어떤 기구를 닦았는지 쓰기 (사진X 아래에 쓰기만하세요)', highlight: false },
+            { id: 't1_9', cat: '거울', text: '거울 닦기 3개 어디 거울 닦았는지 마감시에 사진찍어 사진보고하기', highlight: false },
+            { id: 't1_10', cat: '카운터', text: '인포데스크에 아무것도 없게 청소하기', highlight: false },
+            { id: 't1_11', cat: '유산소', text: '천국의 계단 런닝머신 땀자국 물수건으로 닦기 (매일과업) 사진보고', highlight: false },
+            { id: 't1_12', cat: '주간', text: '화 or 수 1회 청소기 돌리기 (시간: 19시 00분 ~ 19시 30분)', highlight: false },
+            { id: 't1_13', cat: '주간', text: '화 or 수 1회 물걸레로 센터 닦기 (시간: 19시 00분 ~ 19시 30분)', highlight: false },
+            { id: 't1_14', cat: '퇴근', text: '퇴근시간시 여자 탈의실 샤워실 화장실 체크/정리 청소하고 사진찍어 올리기 (30분이내)', highlight: false },
+            { id: 't1_15', cat: '퇴근', text: '퇴근시 전등 킬것만 켜기, 선풍기 전원끄기', highlight: false }
+          ]
+        },
+        '2': {
+          id: '2',
+          name: '양식 2 (본점 카테고리형 18항목)',
+          items: [
+            { id: 't2_1', cat: '카톡확인', text: '청대 카톡방 내용 우선 확인 후 해당사항 체크하기', highlight: true },
+            { id: 't2_2', cat: '4층 이동', text: '출근시 4층 이동 태닝 불켜고 노래 확인, 간접등 켜기', highlight: true },
+            { id: 't2_3', cat: '탈의실·샤워장', text: '탈의실 청소기 돌리기 책상 아래 머리카락 체크 후 사진', highlight: false },
+            { id: 't2_4', cat: '탈의실·샤워장', text: '탈의실 청소기 돌리기 옷걸이 아래 먼지 청소기 체크 후 사진', highlight: false },
+            { id: 't2_5', cat: '탈의실·샤워장', text: '샤워장 4 모서리와 벽 붉은 얼룩 제거하고 4모서리 사진찍어 올리기', highlight: false },
+            { id: 't2_6', cat: '정수기·쓰레기통', text: '5층 컵있는 정수기 쟁반과 정수기 위 얼룩과 물기 제거', highlight: false },
+            { id: 't2_7', cat: '정수기·쓰레기통', text: '컵없는 정수기 위 얼룩과 물기 제거', highlight: false },
+            { id: 't2_8', cat: '정수기·쓰레기통', text: '제빙기 위 먼지 및 쓰레기 제거', highlight: false },
+            { id: 't2_9', cat: '정수기·쓰레기통', text: '엘베옆 쓰레기통 뚜껑 물티슈로 닦기, 카운터 아래 쓰레기통 비우기!', highlight: false },
+            { id: 't2_10', cat: '카운터 업무', text: '카운터에서 절대 휴대폰 보기 금지, 컴퓨터 사적 이용 절대 금지', highlight: false },
+            { id: 't2_11', cat: '카운터 업무', text: '고객 입장시 일어나서 눈 맞춤 인사하기', highlight: false },
+            { id: 't2_12', cat: '카운터 업무', text: '모자, 슬리퍼, 비니 착용 금지, 명찰 패용하기 (다 지켰으면 체크)', highlight: false },
+            { id: 't2_13', cat: '매일 청소 과업', text: '청소기 들고 기구 밑, 유산소기구 뒷편, 스트레칭존 청소기 가동하고 보고하기!', highlight: false },
+            { id: 't2_14', cat: '매일 청소 과업', text: '5층 헬스장 카운터 기준 좌측 물걸레 청소하기 (근무하는 3일동안 1사이클)', highlight: false },
+            { id: 't2_15', cat: '매일 청소 과업', text: '5층 헬스장 카운터 기준 우측 물걸레 청소하기 (근무하는 3일동안 1사이클)', highlight: false },
+            { id: 't2_16', cat: '매일 청소 과업', text: '5층 헬스장 카운터 좌측 거울 모두 깨끗하게 닦기 (근무하는 3일동안 1사이클)', highlight: false },
+            { id: 't2_17', cat: '매일 청소 과업', text: '5층 헬스장 카운터 우측 거울 모두 깨끗하게 닦기 (근무하는 3일동안 1사이클)', highlight: false },
+            { id: 't2_18', cat: '블로그', text: '자신의 근무일 중 1회 블로그 작성하기 (예: 월화수 1회 / 목금 1회)', highlight: false }
+          ]
+        },
+        '3': {
+          id: '3',
+          name: '양식 3 (오픈 / 주말 간편 양식)',
+          items: [
+            { id: 't3_1', cat: '오픈', text: '출근 후 센터 전체 조명·냉난방기·음악 정상 작동 확인', highlight: true },
+            { id: 't3_2', cat: '오픈', text: '단톡방 공지 및 전날 인수인계 메모 확인', highlight: true },
+            { id: 't3_3', cat: '위생', text: '남/여 탈의실 및 샤워실 수건·비품 보충 및 환기', highlight: false },
+            { id: 't3_4', cat: '위생', text: '정수기 물받이 비우기 및 인포데스크 정돈', highlight: false },
+            { id: 't3_5', cat: '기구', text: '프리웨이트 원판 정리 및 주요 기구 4개 이상 닦기', highlight: false },
+            { id: 't3_6', cat: '마감', text: '퇴근 전 쓰레기통 비우기 및 전등·에어컨 전원 확인', highlight: false }
+          ]
+        }
+      };
+    }
+
+    const CASH_DENOMS = [
+      { key: 'c100', label: '100원 (동전)', value: 100 },
+      { key: 'c1000', label: '1,000원', value: 1000 },
+      { key: 'c5000', label: '5,000원', value: 5000 },
+      { key: 'c10000', label: '10,000원', value: 10000 },
+      { key: 'c50000', label: '50,000원', value: 50000 }
+    ];
+
+    /**
+     * ============================================================================
+     * Date / Time / Formatting Helpers
+     * ============================================================================
+     */
+    function pad2(n) { return String(n).padStart(2, '0'); }
+    function formatDateKey(y, m, d) { return `${y}-${pad2(m)}-${pad2(d)}`; }
+    function getMonthKey(y, m) { return `${y}-${pad2(m)}`; }
+
+    function getTodayDateStr() {
+      const now = new Date();
+      return formatDateKey(now.getFullYear(), now.getMonth() + 1, now.getDate());
+    }
+
+    function getNowTimeHM() {
+      const now = new Date();
+      return `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+    }
+
+    function formatKoreanMonthDayTime(dateStr, timeHM) {
+      const [, mStr, dStr] = (dateStr || getTodayDateStr()).split('-');
+      const [hStr, minStr] = (timeHM || getNowTimeHM()).split(':');
+      const m = parseInt(mStr, 10);
+      const d = parseInt(dStr, 10);
+      const h = parseInt(hStr, 10);
+      const min = parseInt(minStr, 10);
+      return {
+        month: m, day: d, hour: h, minute: min,
+        fullText: `${m}월 ${d}일 ${h}시 ${min}분`,
+        fileStamp: `${m}월${d}일_${h}시${min}분`
+      };
+    }
+
+    function getFormattedBottomClock() {
+      const now = new Date();
+      const days = ['일', '월', '화', '수', '목', '금', '토'];
+      const y = now.getFullYear();
+      const m = pad2(now.getMonth() + 1);
+      const d = pad2(now.getDate());
+      const dow = days[now.getDay()];
+      const h24 = now.getHours();
+      const ampm = h24 < 12 ? '오전' : '오후';
+      const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+      const min = pad2(now.getMinutes());
+      return `${y}.${m}.${d} (${dow}) ${ampm} ${pad2(h12)}:${min}`;
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function formatWon(num) {
+      return Math.round(num || 0).toLocaleString('ko-KR') + '원';
+    }
+
+    function getPrevMonth(y, m) {
+      return m === 1 ? { year: y - 1, month: 12 } : { year: y, month: m - 1 };
+    }
+
+    function getDefaultData() {
+      const now = new Date();
+      const curY = now.getFullYear();
+      const curM = now.getMonth() + 1;
+      const prev = curM === 1 ? { y: curY - 1, m: 12 } : { y: curY, m: curM - 1 };
+
+      const p = (d) => formatDateKey(prev.y, prev.m, d);
+      const c = (d) => formatDateKey(curY, curM, d);
+
+      return {
+        adminPin: '1234',
+        activeGlobalTemplate: '1', // '1' | '2' | '3'
+        templates: getDefaultTemplates(),
+        branches: [
+          { id: 'br_1', name: '청대점' },
+          { id: 'br_2', name: '본점' }
+        ],
+        staffList: [
+          { id: 'st_1', branchId: 'br_1', name: '김민수', phone: '010-1234-5678', hireDate: '2025-03-01', bankName: '신한은행', accountNumber: '110-123-456789', hourlyWage: 10030, assignedTemplate: 'global' },
+          { id: 'st_2', branchId: 'br_2', name: '김하연', phone: '010-9876-5432', hireDate: '', bankName: '카카오뱅크', accountNumber: '3333-01-2345678', hourlyWage: 11000, assignedTemplate: '2' }
+        ],
+        trainers: [
+          { id: 'tr_1', name: '박태훈', phone: '010-5555-7777', hireDate: '2024-11-15', bankName: '국민은행', accountNumber: '123401-04-567890' }
+        ],
+        staffLogs: {
+          [`st_1_${p(2)}`]: { startTime: '09:00', endTime: '15:00', hours: 6, memo: '오전 근무' },
+          [`st_1_${p(4)}`]: { startTime: '09:00', endTime: '15:00', hours: 6, memo: '오전 근무' },
+          [`st_1_${p(6)}`]: { startTime: '09:00', endTime: '15:00', hours: 6, memo: '오전 근무' },
+          [`st_1_${p(9)}`]: { startTime: '09:00', endTime: '15:00', hours: 6, memo: '오전 근무' },
+          [`st_1_${p(11)}`]: { startTime: '09:00', endTime: '15:00', hours: 6, memo: '오전 근무' },
+          [`st_1_${p(13)}`]: { startTime: '09:00', endTime: '15:00', hours: 6, memo: '오전 근무' },
+          [`st_1_${c(1)}`]: { startTime: '09:00', endTime: '15:00', hours: 6, memo: '오픈 근무' },
+          [`st_1_${c(3)}`]: { startTime: '09:00', endTime: '15:00', hours: 6, memo: '오픈 근무' },
+          [`st_2_${p(3)}`]: { startTime: '14:00', endTime: '20:00', hours: 6, memo: '오후 마감' },
+          [`st_2_${p(5)}`]: { startTime: '14:00', endTime: '20:00', hours: 6, memo: '오후 마감' },
+          [`st_2_${p(7)}`]: { startTime: '12:00', endTime: '18:00', hours: 6, memo: '주말 근무' },
+          [`st_2_${c(2)}`]: { startTime: '14:00', endTime: '19:00', hours: 5, memo: '오후 근무' }
+        },
+        workLogs: {},
+        trainerMembers: [
+          { id: 'mem_1', trainerId: 'tr_1', name: '홍길동', packageAmount: 1200000, sessionFee: 35000, totalSessions: 20 },
+          { id: 'mem_2', trainerId: 'tr_1', name: '김영희', packageAmount: 600000, sessionFee: 30000, totalSessions: 10 }
+        ],
+        trainerSessions: [
+          { id: 'ses_1', trainerId: 'tr_1', memberId: 'mem_1', memberName: '홍길동', date: p(5), sessionNumber: 1, packageAmount: 1200000, sessionFee: 35000 },
+          { id: 'ses_2', trainerId: 'tr_1', memberId: 'mem_1', memberName: '홍길동', date: p(12), sessionNumber: 2, packageAmount: 1200000, sessionFee: 35000 },
+          { id: 'ses_3', trainerId: 'tr_1', memberId: 'mem_2', memberName: '김영희', date: p(15), sessionNumber: 1, packageAmount: 600000, sessionFee: 30000 },
+          { id: 'ses_4', trainerId: 'tr_1', memberId: 'mem_1', memberName: '홍길동', date: c(2), sessionNumber: 3, packageAmount: 1200000, sessionFee: 35000 },
+          { id: 'ses_5', trainerId: 'tr_1', memberId: 'mem_2', memberName: '김영희', date: c(4), sessionNumber: 2, packageAmount: 600000, sessionFee: 30000 }
+        ],
+        attendance: {},
+        checkinPhotos: [],
+        payments: {}
+      };
+    }
+
+    /**
+     * ============================================================================
+     * State Management & Persistence (Firebase Firestore + localStorage Fallback)
+     * ============================================================================
+     */
+    const nowInit = new Date();
+    let state = {
+      data: loadData(),
+      session: loadSession(),
+      currentYear: nowInit.getFullYear(),
+      currentMonth: nowInit.getMonth() + 1,
+      landingStep: 'category', // 'category' | 'staff_branch' | 'trainer_pick' | 'admin_pin'
+      selectedBranchIdForLogin: null,
+      pinInput: '',
+      staffTab: 'calendar', // 'calendar' | 'worklog'
+      worklogDate: getTodayDateStr(),
+      applyTax33: false,
+      adminTab: 'payroll', // 'payroll' | 'templates' | 'worklogs' | 'photos' | 'settings'
+      adminPayrollSub: 'staff', // 'staff' | 'trainer'
+      adminBranchFilter: 'all',
+      adminWorklogDate: getTodayDateStr(),
+      adminEditTemplateSlot: '1', // '1' | '2' | '3'
+      trainerSelectedBranch: '청대점',
+      showWeeklyDetail: false,
+      cameraStream: null,
+      cameraFacingMode: 'environment'
+    };
+
+    if (!state.selectedBranchIdForLogin && state.data.branches.length > 0) {
+      state.selectedBranchIdForLogin = state.data.branches[0].id;
+    }
+
+    function normalizeData(parsed) {
+      const def = getDefaultData();
+      if (!parsed || typeof parsed !== 'object') return def;
+      if (!parsed.templates || !parsed.templates['1'] || !parsed.templates['2'] || !parsed.templates['3']) {
+        parsed.templates = def.templates;
+      }
+      if (!parsed.activeGlobalTemplate) parsed.activeGlobalTemplate = '1';
+      if (!parsed.workLogs) parsed.workLogs = {};
+      if (!parsed.checkinPhotos) parsed.checkinPhotos = [];
+      if (!parsed.attendance) parsed.attendance = {};
+      if (!parsed.payments) parsed.payments = {};
+      if (!Array.isArray(parsed.branches) || parsed.branches.length === 0) parsed.branches = def.branches;
+      if (!Array.isArray(parsed.staffList)) parsed.staffList = def.staffList;
+      if (!Array.isArray(parsed.trainers)) parsed.trainers = def.trainers;
+
+      // Ensure bidirectional profile fields exist on all staff & trainers
+      parsed.staffList.forEach(s => {
+        if (s.phone === undefined) s.phone = '';
+        if (s.hireDate === undefined) s.hireDate = '';
+        if (!s.assignedTemplate) s.assignedTemplate = 'global';
+      });
+      parsed.trainers.forEach(t => {
+        if (t.phone === undefined) t.phone = '';
+        if (t.hireDate === undefined) t.hireDate = '';
+      });
+      return parsed;
+    }
+
+    function loadData() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) {
+          const def = getDefaultData();
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(def));
+          return def;
+        }
+        return normalizeData(JSON.parse(raw));
+      } catch (e) {
+        return getDefaultData();
+      }
+    }
+
+    function saveData() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.data));
+      } catch (e) {
+        cleanupOldCheckinPhotos(true);
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state.data));
+        } catch (err) {
+          showToast('브라우저 저장 공간이 부족합니다.', 'error');
+        }
+      }
+      // Sync to Firebase Firestore if configured
+      if (isFirebaseReady && firestoreDb && !isRemoteSyncing) {
+        try {
+          firestoreDb.doc(FIRESTORE_DOC_PATH).set({
+            payload: JSON.stringify(state.data),
+            updatedAt: Date.now()
+          }, { merge: true }).catch(() => {});
+        } catch (e) {}
+      }
+    }
+
+    function initFirebaseSync() {
+      const hasConfig = FIREBASE_CONFIG && FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId;
+      const labelEl = document.getElementById('sync-status-label');
+      const dotEl = document.getElementById('sync-status-dot');
+
+      if (!hasConfig || typeof window.firebase === 'undefined') {
+        if (labelEl) labelEl.textContent = '로컬 저장';
+        return;
+      }
+
+      try {
+        if (!firebase.apps.length) {
+          firebase.initializeApp(FIREBASE_CONFIG);
+        }
+        firestoreDb = firebase.firestore();
+        isFirebaseReady = true;
+        if (labelEl) labelEl.textContent = '클라우드 실시간 연동';
+        if (dotEl) dotEl.className = 'w-2 h-2 rounded-full bg-sky-400 animate-pulse';
+
+        firestoreDb.doc(FIRESTORE_DOC_PATH).onSnapshot((docSnap) => {
+          if (docSnap.exists && docSnap.data()?.payload) {
+            try {
+              isRemoteSyncing = true;
+              const remoteData = normalizeData(JSON.parse(docSnap.data().payload));
+              state.data = remoteData;
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(state.data));
+              render();
+            } catch (e) {
+            } finally {
+              isRemoteSyncing = false;
+            }
+          } else {
+            // Seed initial document
+            saveData();
+          }
+        }, () => {
+          if (labelEl) labelEl.textContent = '로컬 저장 (오프라인)';
+        });
+      } catch (e) {
+        isFirebaseReady = false;
+      }
+    }
+
+    function loadSession() {
+      try {
+        const raw = localStorage.getItem(SESSION_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        const data = loadData();
+        if (parsed.role === 'staff' && !data.staffList.some(s => s.id === parsed.userId)) {
+          localStorage.removeItem(SESSION_KEY);
+          return null;
+        }
+        if (parsed.role === 'trainer' && !data.trainers.some(t => t.id === parsed.userId)) {
+          localStorage.removeItem(SESSION_KEY);
+          return null;
+        }
+        return parsed;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function saveSession(sessionObj) {
+      state.session = sessionObj;
+      try {
+        if (sessionObj) localStorage.setItem(SESSION_KEY, JSON.stringify(sessionObj));
+        else localStorage.removeItem(SESSION_KEY);
+      } catch (e) {}
+    }
+
+    function cleanupOldCheckinPhotos(force = false) {
+      const today = getTodayDateStr();
+      let changed = false;
+
+      const beforeLen = (state.data.checkinPhotos || []).length;
+      state.data.checkinPhotos = (state.data.checkinPhotos || []).filter(p => p.date === today);
+      if (state.data.checkinPhotos.length !== beforeLen) changed = true;
+
+      Object.keys(state.data.attendance || {}).forEach(uid => {
+        const att = state.data.attendance[uid];
+        if (att && att.photoDataUrl && att.date !== today) {
+          delete att.photoDataUrl;
+          changed = true;
+        }
+      });
+
+      if (changed && !force) saveData();
+    }
+
+    /**
+     * ============================================================================
+     * Payroll & Template Resolution Helpers
+     * ============================================================================
+     */
+    function getBranchName(branchId) {
+      const b = state.data.branches.find(x => x.id === branchId);
+      return b ? b.name : '지점 미지정';
+    }
+
+    function getEffectiveTemplateSlotForStaff(staff) {
+      if (staff && staff.assignedTemplate && staff.assignedTemplate !== 'global' && state.data.templates[staff.assignedTemplate]) {
+        return staff.assignedTemplate;
+      }
+      return state.data.activeGlobalTemplate || '1';
+    }
+
+    function getTemplateObj(slotId) {
+      return state.data.templates[slotId] || state.data.templates['1'];
+    }
+
+    function getMondayKey(y, m, d) {
+      const dt = new Date(y, m - 1, d);
+      const dow = dt.getDay();
+      const diff = dow === 0 ? -6 : 1 - dow;
+      const mon = new Date(y, m - 1, d + diff);
+      return formatDateKey(mon.getFullYear(), mon.getMonth() + 1, mon.getDate());
+    }
+
+    function calculateStaffPayroll(staff, year, month) {
+      if (!staff) return { totalHours: 0, workDays: 0, basePay: 0, holidayPay: 0, totalPay: 0, netPay33: 0, qualifyingWeeks: 0, weeks: [], logsList: [] };
+
+      const daysInMonth = new Date(year, month, 0).getDate();
+      let totalHours = 0;
+      let workDays = 0;
+      const logsList = [];
+      const weekMondays = new Set();
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dateStr = formatDateKey(year, month, d);
+        weekMondays.add(getMondayKey(year, month, d));
+        const entry = state.data.staffLogs[`${staff.id}_${dateStr}`];
+        if (entry && Number(entry.hours) > 0) {
+          totalHours += Number(entry.hours);
+          workDays += 1;
+          logsList.push({ date: dateStr, ...entry });
+        }
+      }
+
+      let holidayPay = 0;
+      let qualifyingWeeks = 0;
+      const weeks = [];
+
+      Array.from(weekMondays).sort().forEach((monStr, idx) => {
+        const [my, mm, md] = monStr.split('-').map(Number);
+        let weekHours = 0;
+        for (let i = 0; i < 7; i++) {
+          const cur = new Date(my, mm - 1, md + i);
+          const key = `${staff.id}_${formatDateKey(cur.getFullYear(), cur.getMonth() + 1, cur.getDate())}`;
+          weekHours += Number(state.data.staffLogs[key]?.hours) || 0;
+        }
+        const sunDate = new Date(my, mm - 1, md + 6);
+        const sunInMonth = (sunDate.getFullYear() === year && (sunDate.getMonth() + 1) === month);
+
+        if (weekHours > 0) {
+          const qualified = sunInMonth && weekHours >= 15;
+          const allowanceHours = qualified ? (Math.min(weekHours, 40) / 40) * 8 : 0;
+          const pay = qualified ? Math.round(allowanceHours * staff.hourlyWage) : 0;
+          if (qualified) {
+            holidayPay += pay;
+            qualifyingWeeks += 1;
+          }
+          weeks.push({
+            label: `${idx + 1}주차 (${monStr.slice(5)}~)`,
+            weekHours,
+            qualified,
+            allowanceHours: Number(allowanceHours.toFixed(2)),
+            pay
+          });
+        }
+      });
+
+      const basePay = Math.round(totalHours * staff.hourlyWage);
+      const totalPay = basePay + holidayPay;
+      const netPay33 = Math.round(totalPay * 0.967);
+      return {
+        totalHours: Number(totalHours.toFixed(1)),
+        workDays,
+        basePay,
+        holidayPay,
+        totalPay,
+        netPay33,
+        qualifyingWeeks,
+        weeks,
+        logsList
+      };
+    }
+
+    function calculateTrainerPayroll(trainerId, year, month) {
+      const prefix = `${year}-${pad2(month)}-`;
+      const sessions = state.data.trainerSessions
+        .filter(s => s.trainerId === trainerId && s.date.startsWith(prefix))
+        .sort((a, b) => a.date.localeCompare(b.date));
+      const totalFee = sessions.reduce((sum, s) => sum + (Number(s.sessionFee) || 0), 0);
+      return { totalCount: sessions.length, totalFee, sessions };
+    }
+
+    function getMemberCompletedCount(memberId) {
+      const list = state.data.trainerSessions.filter(s => s.memberId === memberId);
+      if (list.length === 0) return 0;
+      return Math.max(...list.map(s => Number(s.sessionNumber) || 0), list.length);
+    }
+
+    function getOrCreateWorkLogDraft(staff, dateStr) {
+      const key = `${staff.id}_${dateStr}`;
+      if (state.data.workLogs[key]) return state.data.workLogs[key];
+      const slotId = getEffectiveTemplateSlotForStaff(staff);
+      return {
+        templateId: slotId,
+        checkedIds: [],
+        equipments: ['', '', '', ''],
+        memo: '',
+        skipCash: false,
+        cash: { c100: 0, c1000: 0, c5000: 0, c10000: 0, c50000: 0 },
+        saved: false,
+        savedAt: null
+      };
+    }
+
+    function calculateCashTotal(cashObj) {
+      if (!cashObj) return 0;
+      return CASH_DENOMS.reduce((sum, d) => sum + ((parseInt(cashObj[d.key], 10) || 0) * d.value), 0);
+    }
+
+    /**
+     * ============================================================================
+     * Toast, Clipboard, Download & KakaoTalk Share
+     * ============================================================================
+     */
+    function showToast(msg, type = 'success') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const el = document.createElement('div');
+      const colors = type === 'error'
+        ? 'bg-rose-600 text-white'
+        : type === 'info'
+          ? 'bg-slate-800 text-white'
+          : 'bg-emerald-600 text-white';
+      el.className = `${colors} px-4 py-3 rounded-2xl shadow-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-all duration-300 pointer-events-auto`;
+      el.innerHTML = `<i class="fa-solid ${type === 'error' ? 'fa-circle-exclamation' : type === 'info' ? 'fa-circle-info' : 'fa-circle-check'}"></i><span>${escapeHtml(msg)}</span>`;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.classList.add('opacity-0', '-translate-y-2');
+        setTimeout(() => el.remove(), 300);
+      }, 2700);
+    }
+
+    function copyText(text, successMsg = '복사되었습니다!') {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast(successMsg);
+      } catch (e) {
+        showToast('복사에 실패했습니다.', 'error');
+      }
+      document.body.removeChild(ta);
+    }
+
+    function dataUrlToFile(dataUrl, filename) {
+      const arr = dataUrl.split(',');
+      const mime = arr[0].match(/:(.*?);/)[1];
+      const bstr = atob(arr[1]);
+      let n = bstr.length;
+      const u8arr = new Uint8Array(n);
+      while (n--) u8arr[n] = bstr.charCodeAt(n);
+      return new File([u8arr], filename, { type: mime });
+    }
+
+    async function shareAttendanceToKakao(userId) {
+      const att = state.data.attendance[userId];
+      if (!att || !att.lastMessage) {
+        showToast('먼저 출근하기 또는 퇴근하기를 눌러주세요.', 'error');
+        return;
+      }
+
+      const msg = att.lastMessage;
+      const photo = att.photoDataUrl;
+
+      if (navigator.share) {
+        try {
+          if (photo && navigator.canShare) {
+            const file = dataUrlToFile(photo, att.photoFilename || `checkin_${att.date}.png`);
+            if (navigator.canShare({ files: [file] })) {
+              await navigator.share({ title: '모두의 근무 출퇴근 알림', text: msg, files: [file] });
+              return;
+            }
+          }
+          await navigator.share({ title: '모두의 근무 출퇴근 알림', text: msg });
+          return;
+        } catch (e) {}
+      }
+      copyText(msg, '출퇴근 메시지가 복사되었습니다. 카카오톡에 붙여넣기 하세요!');
+    }
+
+    function downloadPhoto(dataUrl, filename) {
+      if (!dataUrl) return;
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = filename || `출근인증_${getTodayDateStr()}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      showToast('출근 인증 사진이 다운로드되었습니다!');
+    }
+
+    /**
+     * ============================================================================
+     * REAL-TIME CAMERA CHECK-IN ("출근하기")
+     * ============================================================================
+     */
+    function stopCameraStream() {
+      if (state.cameraStream) {
+        state.cameraStream.getTracks().forEach(t => t.stop());
+        state.cameraStream = null;
+      }
+    }
+
+    function closeModal() {
+      stopCameraStream();
+      const root = document.getElementById('modal-root');
+      if (root) root.innerHTML = '';
+    }
+
+    function getUserInfoForAttendance(role, userId) {
+      if (role === 'staff') {
+        const st = state.data.staffList.find(s => s.id === userId);
+        return { name: st?.name || '직원', branchName: getBranchName(st?.branchId) };
+      } else {
+        const tr = state.data.trainers.find(t => t.id === userId);
+        return { name: tr?.name || '트레이너', branchName: state.trainerSelectedBranch || '센터' };
+      }
+    }
+
+    function openCameraCheckInModal(role, userId) {
+      const { name, branchName } = getUserInfoForAttendance(role, userId);
+      const liveKo = formatKoreanMonthDayTime(getTodayDateStr(), getNowTimeHM());
+
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div class="modal-enter bg-slate-900 text-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl border border-slate-800">
+            <div class="px-5 py-4 flex items-center justify-between border-b border-slate-800">
+              <div>
+                <span class="text-[11px] font-bold text-emerald-400">실시간 출근 카메라 인증</span>
+                <h3 class="text-base font-extrabold">${escapeHtml(name)}님 · ${escapeHtml(branchName)}</h3>
+              </div>
+              <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 flex items-center justify-center">
+                <i class="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+
+            <div class="relative bg-black aspect-[4/3] w-full flex items-center justify-center overflow-hidden">
+              <video id="camera-video" autoplay playsinline muted class="w-full h-full object-cover"></video>
+
+              <div id="camera-fallback-ui" class="hidden absolute inset-0 bg-slate-900 flex flex-col items-center justify-center p-6 text-center space-y-3">
+                <div class="w-14 h-14 rounded-2xl bg-slate-800 text-blue-400 flex items-center justify-center text-2xl">
+                  <i class="fa-solid fa-camera"></i>
+                </div>
+                <div class="text-sm font-bold text-slate-200">카메라 권한이 없거나 지원되지 않는 환경입니다</div>
+                <p class="text-xs text-slate-400">아래 버튼을 눌러 휴대폰 카메라로 촬영하거나 사진을 선택해 출근을 완료하세요.</p>
+                <label class="px-5 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold cursor-pointer shadow-lg">
+                  <i class="fa-solid fa-camera mr-1.5"></i>카메라 촬영 / 사진 선택
+                  <input type="file" accept="image/*" capture="environment" class="hidden" onchange="handleFallbackPhotoUpload(event, '${role}', '${userId}')">
+                </label>
+              </div>
+
+              <div class="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/90 via-black/65 to-transparent px-4 pt-6 pb-3.5 pointer-events-none">
+                <div id="cam-live-watermark-main" class="text-sm sm:text-base font-extrabold text-white drop-shadow">이름 ${escapeHtml(name)} · ${liveKo.fullText} 출근 완료</div>
+                <div class="text-xs font-semibold text-emerald-300 drop-shadow mt-0.5">${escapeHtml(branchName)} · 모두의 근무 출근 인증</div>
+              </div>
+
+              <button id="cam-flip-btn" onclick="flipCamera()" class="absolute top-3 right-3 w-10 h-10 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center backdrop-blur-xs">
+                <i class="fa-solid fa-camera-rotate"></i>
+              </button>
+            </div>
+
+            <div class="p-5 space-y-3">
+              <button id="cam-capture-btn" onclick="captureLivePhotoAndCheckIn('${role}', '${userId}')"
+                class="w-full py-4 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg shadow-blue-600/30">
+                <i class="fa-solid fa-camera text-base"></i> 📸 촬영 및 출근 완료
+              </button>
+
+              <div class="flex items-center justify-between gap-2">
+                <label class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold text-center cursor-pointer">
+                  <i class="fa-regular fa-image mr-1"></i>앨범/기본카메라로 찍기
+                  <input type="file" accept="image/*" capture="environment" class="hidden" onchange="handleFallbackPhotoUpload(event, '${role}', '${userId}')">
+                </label>
+                <button onclick="closeModal()" class="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-400 text-xs font-bold">취소</button>
+              </div>
+
+              <div class="text-center text-[11px] text-slate-400">
+                <i class="fa-solid fa-broom text-emerald-400 mr-1"></i>전날 출근 사진은 다음날 자동 삭제되어 용량이 쌓이지 않습니다.
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      startLiveCamera();
+    }
+
+    async function startLiveCamera() {
+      stopCameraStream();
+      const video = document.getElementById('camera-video');
+      const fallback = document.getElementById('camera-fallback-ui');
+      const captureBtn = document.getElementById('cam-capture-btn');
+      const flipBtn = document.getElementById('cam-flip-btn');
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        if (fallback) fallback.classList.remove('hidden');
+        if (captureBtn) captureBtn.classList.add('hidden');
+        if (flipBtn) flipBtn.classList.add('hidden');
+        return;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: state.cameraFacingMode },
+          audio: false
+        });
+        state.cameraStream = stream;
+        if (video) {
+          video.srcObject = stream;
+          await video.play();
+        }
+      } catch (err) {
+        if (fallback) fallback.classList.remove('hidden');
+        if (captureBtn) captureBtn.classList.add('hidden');
+        if (flipBtn) flipBtn.classList.add('hidden');
+      }
+    }
+
+    function flipCamera() {
+      state.cameraFacingMode = state.cameraFacingMode === 'environment' ? 'user' : 'environment';
+      startLiveCamera();
+    }
+
+    function drawStampedPhoto(sourceEl, width, height, name, branchName, dateStr, timeHM) {
+      const maxW = 800;
+      const scale = width > maxW ? (maxW / width) : 1;
+      const cw = Math.round(width * scale);
+      const ch = Math.round(height * scale);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(sourceEl, 0, 0, cw, ch);
+
+      const ko = formatKoreanMonthDayTime(dateStr, timeHM);
+      const mainLine = `이름 ${name} · ${ko.fullText} 출근 완료`;
+      const subLine = `${branchName} · 모두의 근무 출근 인증`;
+
+      const barH = Math.max(78, Math.round(ch * 0.19));
+      const grad = ctx.createLinearGradient(0, ch - barH - 18, 0, ch);
+      grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      grad.addColorStop(0.22, 'rgba(15, 23, 42, 0.84)');
+      grad.addColorStop(1, 'rgba(15, 23, 42, 0.96)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, ch - barH - 18, cw, barH + 18);
+
+      const padX = Math.max(18, Math.round(cw * 0.032));
+      ctx.fillStyle = '#10B981';
+      ctx.fillRect(padX, ch - barH + 10, 4, barH - 22);
+
+      let mainFontSize = Math.max(18, Math.round(cw * 0.038));
+      ctx.font = `800 ${mainFontSize}px Pretendard, -apple-system, sans-serif`;
+      const maxTextWidth = cw - (padX * 2) - 14;
+      while (ctx.measureText(mainLine).width > maxTextWidth && mainFontSize > 12) {
+        mainFontSize -= 1;
+        ctx.font = `800 ${mainFontSize}px Pretendard, -apple-system, sans-serif`;
+      }
+
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+      ctx.shadowBlur = 4;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillText(mainLine, padX + 12, ch - Math.round(barH * 0.48));
+
+      const subFontSize = Math.max(13, Math.round(cw * 0.025));
+      ctx.font = `700 ${subFontSize}px Pretendard, -apple-system, sans-serif`;
+      ctx.fillStyle = '#6EE7B7';
+      ctx.fillText(subLine, padX + 12, ch - Math.round(barH * 0.18));
+
+      return canvas.toDataURL('image/png');
+    }
+
+    function captureLivePhotoAndCheckIn(role, userId) {
+      const video = document.getElementById('camera-video');
+      if (!video || !video.videoWidth) {
+        showToast('카메라 화면이 준비되지 않았습니다. 아래 파일 촬영 버튼을 이용해주세요.', 'error');
+        return;
+      }
+      const { name, branchName } = getUserInfoForAttendance(role, userId);
+      const today = getTodayDateStr();
+      const timeHM = getNowTimeHM();
+      const stampedDataUrl = drawStampedPhoto(video, video.videoWidth, video.videoHeight, name, branchName, today, timeHM);
+      completeCheckInWithPhoto(role, userId, name, branchName, today, timeHM, stampedDataUrl);
+    }
+
+    function handleFallbackPhotoUpload(event, role, userId) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          const { name, branchName } = getUserInfoForAttendance(role, userId);
+          const today = getTodayDateStr();
+          const timeHM = getNowTimeHM();
+          const stampedDataUrl = drawStampedPhoto(img, img.width, img.height, name, branchName, today, timeHM);
+          completeCheckInWithPhoto(role, userId, name, branchName, today, timeHM, stampedDataUrl);
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function completeCheckInWithPhoto(role, userId, name, branchName, today, timeHM, photoDataUrl) {
+      cleanupOldCheckinPhotos(true);
+      const ko = formatKoreanMonthDayTime(today, timeHM);
+      const labelName = role === 'trainer' ? `${name} 트레이너` : name;
+      const msg = `[모두의 근무] 이름 ${labelName} · ${ko.fullText} 출근 완료 (${branchName})`;
+      const filename = `출근인증_${name}_${ko.fileStamp}.png`;
+
+      state.data.attendance[userId] = {
+        status: 'working',
+        branchName,
+        clockIn: timeHM,
+        clockOut: null,
+        date: today,
+        lastMessage: msg,
+        photoDataUrl,
+        photoFilename: filename
+      };
+
+      state.data.checkinPhotos = (state.data.checkinPhotos || []).filter(p => !(p.userId === userId && p.date === today));
+      state.data.checkinPhotos.unshift({
+        id: 'ph_' + Date.now(),
+        userId, name, role, branchName, date: today, time: timeHM, photoDataUrl, photoFilename: filename
+      });
+
+      saveData();
+      stopCameraStream();
+      showToast(`${name}님 출근 완료! 인증 사진을 바로 다운로드할 수 있습니다.`);
+      render();
+      openCheckInPhotoResultModal(userId);
+    }
+
+    function openCheckInPhotoResultModal(userId) {
+      const att = state.data.attendance[userId];
+      if (!att || !att.photoDataUrl) return;
+      const filename = att.photoFilename || `출근인증_${att.date}.png`;
+
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="modal-enter bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl">
+            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                <h3 class="text-base font-extrabold text-slate-900">출근 인증 사진 완료</h3>
+              </div>
+              <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center">
+                <i class="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+            <div class="p-5 space-y-4">
+              <div class="rounded-2xl overflow-hidden border border-slate-200 bg-black shadow-sm">
+                <img src="${att.photoDataUrl}" alt="출근 인증 사진" class="w-full max-h-72 object-contain mx-auto">
+              </div>
+              <div class="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 text-xs font-bold text-slate-700 text-center">
+                ${escapeHtml(att.lastMessage)}
+              </div>
+              <div class="space-y-2">
+                <button onclick="downloadPhoto('${att.photoDataUrl}', '${escapeHtml(filename)}')"
+                  class="w-full py-3.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg shadow-blue-600/20">
+                  <i class="fa-solid fa-download"></i> 📥 출근 인증 사진 다운로드
+                </button>
+                <button onclick="shareAttendanceToKakao('${userId}')"
+                  class="w-full py-3.5 rounded-2xl kakao-btn font-extrabold text-sm flex items-center justify-center gap-2 shadow-xs">
+                  <i class="fa-solid fa-comment"></i> 📤 카톡 공유
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    /**
+     * ============================================================================
+     * CHECK-OUT ("퇴근하기" - NO Photo Required)
+     * ============================================================================
+     */
+    function initiateClockOut(role, userId) {
+      const att = state.data.attendance[userId];
+      const isWorking = att && att.status === 'working';
+      const today = (isWorking && att.date) ? att.date : getTodayDateStr();
+      const clockInTime = (isWorking && att.clockIn) ? att.clockIn : null;
+
+      if (role === 'staff') {
+        const staff = state.data.staffList.find(s => s.id === userId);
+        if (!staff) return;
+        const log = state.data.workLogs[`${staff.id}_${today}`];
+
+        if (!log || !log.saved) {
+          showToast('일지를 작성해주세요! 업무일지와 시제를 저장해야 퇴근할 수 있습니다.', 'error');
+          state.staffTab = 'worklog';
+          state.worklogDate = today;
+          render();
+          return;
+        }
+
+        const tpl = getTemplateObj(log.templateId);
+        const items = tpl ? tpl.items : [];
+        const checkedCount = (log.checkedIds || []).length;
+        const cashTotal = calculateCashTotal(log.cash);
+        const cashText = log.skipCash ? '시제 체크 X (관리 안 함)' : formatWon(cashTotal);
+
+        document.getElementById('modal-root').innerHTML = `
+          <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+            <div class="modal-enter bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl space-y-5">
+              <div class="text-center space-y-2">
+                <div class="w-14 h-14 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mx-auto text-2xl">
+                  <i class="fa-solid fa-clipboard-question"></i>
+                </div>
+                <h3 class="text-lg font-extrabold text-slate-900">업무일지와 현금시제가 맞나요?</h3>
+                <p class="text-xs text-slate-500">퇴근은 사진 촬영 없이 확인 후 바로 완료됩니다 (${getNowTimeHM()}).</p>
+              </div>
+              <div class="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-2.5 text-sm">
+                <div class="flex items-center justify-between">
+                  <span class="text-slate-500 font-semibold">출근 / 퇴근 시각</span>
+                  <span class="font-extrabold text-slate-800">${clockInTime ? `${clockInTime} ~ ` : ''}${getNowTimeHM()}</span>
+                </div>
+                <div class="flex items-center justify-between pt-2 border-t border-slate-200/70">
+                  <span class="text-slate-500 font-semibold">업무일지 체크</span>
+                  <span class="font-extrabold text-blue-600">${checkedCount} / ${items.length} 항목 완료</span>
+                </div>
+                <div class="flex items-center justify-between pt-2 border-t border-slate-200/70">
+                  <span class="text-slate-500 font-semibold">현금 시제</span>
+                  <span class="font-extrabold ${log.skipCash ? 'text-slate-600' : 'text-amber-600'}">${cashText}</span>
+                </div>
+              </div>
+              <div class="flex gap-2">
+                <button onclick="closeModal(); state.staffTab='worklog'; render();" class="flex-1 py-3.5 rounded-2xl bg-slate-100 text-slate-700 font-bold text-xs sm:text-sm">다시 확인하기</button>
+                <button onclick="finalizeClockOut('staff', '${userId}')" class="flex-[1.6] py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs sm:text-sm shadow-lg">예, 맞습니다 (퇴근 완료)</button>
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        document.getElementById('modal-root').innerHTML = `
+          <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+            <div class="modal-enter bg-white w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl space-y-5">
+              <div class="text-center space-y-1.5">
+                <div class="w-12 h-12 rounded-2xl bg-violet-100 text-violet-600 flex items-center justify-center mx-auto text-xl mb-2">
+                  <i class="fa-solid fa-door-open"></i>
+                </div>
+                <h3 class="text-lg font-extrabold text-slate-900">퇴근을 완료하시겠습니까?</h3>
+                <p class="text-xs text-slate-500">사진 촬영 없이 현재 시간(<strong>${getNowTimeHM()}</strong>)으로 퇴근이 기록됩니다.</p>
+              </div>
+              <div class="flex gap-2">
+                <button onclick="closeModal()" class="flex-1 py-3.5 rounded-2xl bg-slate-100 text-slate-600 font-bold text-sm">취소</button>
+                <button onclick="finalizeClockOut('trainer', '${userId}')" class="flex-[1.5] py-3.5 rounded-2xl bg-violet-600 hover:bg-violet-700 text-white font-extrabold text-sm">퇴근 완료</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function finalizeClockOut(role, userId) {
+      const existingAtt = state.data.attendance[userId] || {};
+      const isWorking = existingAtt.status === 'working' && Boolean(existingAtt.clockIn);
+      const nowTime = getNowTimeHM();
+      const today = (isWorking && existingAtt.date) ? existingAtt.date : getTodayDateStr();
+
+      let workedHours = 0;
+      if (isWorking) {
+        const [sh, sm] = existingAtt.clockIn.split(':').map(Number);
+        const [eh, em] = nowTime.split(':').map(Number);
+        let diffMins = (eh * 60 + em) - (sh * 60 + sm);
+        if (diffMins < 0) diffMins += 24 * 60;
+        workedHours = Math.max(0.5, Math.round((diffMins / 60) * 2) / 2);
+      }
+
+      let msg = '';
+      let branchName = existingAtt.branchName || '';
+      if (role === 'staff') {
+        const staff = state.data.staffList.find(s => s.id === userId);
+        if (!branchName) branchName = getBranchName(staff?.branchId);
+        const log = state.data.workLogs[`${userId}_${today}`];
+        const tpl = log ? getTemplateObj(log.templateId) : null;
+        const items = tpl ? tpl.items : [];
+        const checkedCount = log ? (log.checkedIds || []).length : 0;
+        const cashStr = log?.skipCash ? '시제 체크 X' : formatWon(calculateCashTotal(log?.cash));
+        const timeSummary = isWorking ? `근무 ${workedHours}h / ` : '';
+
+        msg = `${staff.name}님 ${branchName} ${nowTime}에 퇴근하셨습니다. (${timeSummary}업무일지 ${checkedCount}/${items.length} / 시제: ${cashStr})`;
+
+        if (isWorking && workedHours > 0) {
+          const key = `${userId}_${today}`;
+          const existing = state.data.staffLogs[key];
+          state.data.staffLogs[key] = {
+            startTime: existingAtt.clockIn,
+            endTime: nowTime,
+            hours: existing ? Number((Number(existing.hours) + workedHours).toFixed(1)) : workedHours,
+            memo: existing?.memo ? `${existing.memo} / 자동퇴근` : '자동 출퇴근 기록'
+          };
+        }
+      } else {
+        const tr = state.data.trainers.find(t => t.id === userId);
+        if (!branchName) branchName = state.trainerSelectedBranch || '센터';
+        const timeSummary = isWorking ? ` (근무: ${workedHours}시간)` : '';
+        msg = `${tr.name} 트레이너님 ${branchName} ${nowTime}에 퇴근하셨습니다.${timeSummary}`;
+      }
+
+      state.data.attendance[userId] = {
+        ...existingAtt,
+        branchName,
+        status: 'done',
+        clockOut: nowTime,
+        date: today,
+        lastMessage: msg
+      };
+
+      saveData();
+      closeModal();
+      showToast('퇴근이 완료되었습니다!');
+      render();
+    }
+
+    /**
+     * ============================================================================
+     * Bidirectional Detailed Profile Modal ("상세정보 등록/수정하기")
+     * - Used by Staff, Trainer, AND Admin (updates the exact same shared record)
+     * ============================================================================
+     */
+    function openDetailedProfileModal(role, userId, isAdminMode = false) {
+      const user = role === 'staff'
+        ? state.data.staffList.find(s => s.id === userId)
+        : state.data.trainers.find(t => t.id === userId);
+      if (!user) return;
+
+      const t1 = state.data.templates['1']?.name || '양식 1';
+      const t2 = state.data.templates['2']?.name || '양식 2';
+      const t3 = state.data.templates['3']?.name || '양식 3';
+      const globalSlot = state.data.activeGlobalTemplate || '1';
+
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="modal-enter bg-white w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <span class="text-xs font-bold ${role === 'staff' ? 'text-blue-600' : 'text-violet-600'}">
+                  ${isAdminMode ? '관리자 연동 편집' : '내 상세정보 관리'} · ${escapeHtml(user.name)}
+                </span>
+                <h3 class="text-lg font-extrabold text-slate-900">상세정보 등록 / 수정</h3>
+              </div>
+              <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+
+            ${!user.hireDate ? `
+              <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800 flex items-center gap-2">
+                <i class="fa-solid fa-circle-exclamation text-amber-500"></i>
+                <span>입사날짜를 적어주세요! (관리자와 실시간 연동됩니다)</span>
+              </div>
+            ` : ''}
+
+            <div class="space-y-3.5">
+              ${isAdminMode ? `
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">이름 *</label>
+                  <input type="text" id="dp-name" value="${escapeHtml(user.name)}" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold">
+                </div>
+              ` : ''}
+
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">입사날짜 <span class="text-rose-500">*</span></label>
+                <input type="date" id="dp-hire" value="${escapeHtml(user.hireDate || '')}" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-extrabold text-slate-800">
+              </div>
+
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">전화번호</label>
+                <input type="tel" id="dp-phone" value="${escapeHtml(user.phone || '')}" placeholder="예: 010-1234-5678" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+              </div>
+
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">은행명 *</label>
+                  <input type="text" id="dp-bank" value="${escapeHtml(user.bankName || '')}" placeholder="예: 카카오뱅크" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+                </div>
+                ${(isAdminMode && role === 'staff') ? `
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">시급 (원) *</label>
+                    <input type="number" step="10" id="dp-wage" value="${user.hourlyWage || 10030}" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-extrabold">
+                  </div>
+                ` : `
+                  <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">구분</label>
+                    <div class="px-4 py-3 bg-slate-100 rounded-2xl text-sm font-bold text-slate-500">${role === 'staff' ? getBranchName(user.branchId) : '트레이너'}</div>
+                  </div>
+                `}
+              </div>
+
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">계좌번호 *</label>
+                <input type="text" id="dp-account" value="${escapeHtml(user.accountNumber || '')}" placeholder="예: 3333-01-2345678" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+              </div>
+
+              ${(isAdminMode && role === 'staff') ? `
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">적용 업무일지 양식</label>
+                  <select id="dp-template" class="w-full px-4 py-3 bg-blue-50 border border-blue-200 rounded-2xl text-sm font-bold text-blue-800">
+                    <option value="global" ${(!user.assignedTemplate || user.assignedTemplate === 'global') ? 'selected' : ''}>통합 기본 양식 (현재 양식 ${globalSlot})</option>
+                    <option value="1" ${user.assignedTemplate === '1' ? 'selected' : ''}>${escapeHtml(t1)}</option>
+                    <option value="2" ${user.assignedTemplate === '2' ? 'selected' : ''}>${escapeHtml(t2)}</option>
+                    <option value="3" ${user.assignedTemplate === '3' ? 'selected' : ''}>${escapeHtml(t3)}</option>
+                  </select>
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="flex gap-2 pt-2">
+              <button onclick="closeModal()" class="flex-1 py-3.5 rounded-2xl bg-slate-100 text-slate-600 font-bold text-sm">취소</button>
+              <button onclick="saveDetailedProfile('${role}', '${userId}', ${isAdminMode})" class="flex-[2] py-3.5 rounded-2xl ${role === 'staff' ? 'bg-blue-600 hover:bg-blue-700' : 'bg-violet-600 hover:bg-violet-700'} text-white font-extrabold text-sm shadow-md">
+                상세정보 저장
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function saveDetailedProfile(role, userId, isAdminMode) {
+      const hireDate = (document.getElementById('dp-hire')?.value || '').trim();
+      const phone = (document.getElementById('dp-phone')?.value || '').trim();
+      const bankName = (document.getElementById('dp-bank')?.value || '').trim();
+      const accountNumber = (document.getElementById('dp-account')?.value || '').trim();
+
+      if (!bankName || !accountNumber) {
+        return showToast('은행명과 계좌번호는 필수입니다.', 'error');
+      }
+
+      if (role === 'staff') {
+        const idx = state.data.staffList.findIndex(s => s.id === userId);
+        if (idx !== -1) {
+          const updated = { ...state.data.staffList[idx], hireDate, phone, bankName, accountNumber };
+          if (isAdminMode) {
+            const name = (document.getElementById('dp-name')?.value || '').trim();
+            if (name) updated.name = name;
+            updated.hourlyWage = parseInt(document.getElementById('dp-wage')?.value, 10) || updated.hourlyWage;
+            updated.assignedTemplate = document.getElementById('dp-template')?.value || 'global';
+          }
+          state.data.staffList[idx] = updated;
+        }
+      } else {
+        const idx = state.data.trainers.findIndex(t => t.id === userId);
+        if (idx !== -1) {
+          const updated = { ...state.data.trainers[idx], hireDate, phone, bankName, accountNumber };
+          if (isAdminMode) {
+            const name = (document.getElementById('dp-name')?.value || '').trim();
+            if (name) updated.name = name;
+          }
+          state.data.trainers[idx] = updated;
+        }
+      }
+
+      saveData();
+      closeModal();
+      showToast('상세정보가 저장 및 연동되었습니다!');
+      render();
+    }
+
+    /**
+     * ============================================================================
+     * Admin Unified Template Editor (Slots 1, 2, 3)
+     * ============================================================================
+     */
+    function updateTemplateName(slotId, newName) {
+      if (!state.data.templates[slotId]) return;
+      state.data.templates[slotId].name = newName;
+      saveData();
+    }
+
+    function updateTemplateItemField(slotId, itemIdx, field, value) {
+      const tpl = state.data.templates[slotId];
+      if (!tpl || !tpl.items[itemIdx]) return;
+      tpl.items[itemIdx][field] = value;
+      saveData();
+    }
+
+    function toggleTemplateItemHighlight(slotId, itemIdx) {
+      const tpl = state.data.templates[slotId];
+      if (!tpl || !tpl.items[itemIdx]) return;
+      tpl.items[itemIdx].highlight = !tpl.items[itemIdx].highlight;
+      saveData();
+      render();
+    }
+
+    function moveTemplateItem(slotId, itemIdx, direction) {
+      const tpl = state.data.templates[slotId];
+      if (!tpl) return;
+      const targetIdx = itemIdx + direction;
+      if (targetIdx < 0 || targetIdx >= tpl.items.length) return;
+      const temp = tpl.items[itemIdx];
+      tpl.items[itemIdx] = tpl.items[targetIdx];
+      tpl.items[targetIdx] = temp;
+      saveData();
+      render();
+    }
+
+    function deleteTemplateItem(slotId, itemIdx) {
+      const tpl = state.data.templates[slotId];
+      if (!tpl) return;
+      tpl.items.splice(itemIdx, 1);
+      saveData();
+      showToast('항목이 삭제되었습니다.', 'info');
+      render();
+    }
+
+    function addTemplateItem(slotId) {
+      const cat = (document.getElementById('new-tpl-cat')?.value || '업무').trim();
+      const text = (document.getElementById('new-tpl-text')?.value || '').trim();
+      if (!text) return showToast('추가할 업무 내용을 입력해주세요.', 'error');
+      const tpl = state.data.templates[slotId];
+      if (!tpl) return;
+      tpl.items.push({ id: `t${slotId}_${Date.now()}`, cat, text, highlight: false });
+      saveData();
+      showToast('새 업무 항목이 추가되었습니다.');
+      render();
+    }
+
+    function applyTemplateToAllStaff(slotId) {
+      state.data.activeGlobalTemplate = slotId;
+      state.data.staffList.forEach(s => { s.assignedTemplate = 'global'; });
+      saveData();
+      showToast(`[양식 ${slotId}]이(가) 전체 직원에게 적용되었습니다!`);
+      render();
+    }
+
+    /**
+     * ============================================================================
+     * Work Log & Cash Register Actions
+     * ============================================================================
+     */
+    function updateWorkLogField(staffId, dateStr, updaterFn, shouldRender = false) {
+      const staff = state.data.staffList.find(s => s.id === staffId);
+      if (!staff) return;
+      const key = `${staffId}_${dateStr}`;
+      const log = getOrCreateWorkLogDraft(staff, dateStr);
+      updaterFn(log);
+      state.data.workLogs[key] = log;
+      saveData();
+      if (shouldRender) render();
+    }
+
+    function toggleWorkLogCheck(staffId, dateStr, itemId) {
+      updateWorkLogField(staffId, dateStr, (log) => {
+        const idx = log.checkedIds.indexOf(itemId);
+        if (idx === -1) log.checkedIds.push(itemId);
+        else log.checkedIds.splice(idx, 1);
+      }, true);
+    }
+
+    function changeWorkLogTemplate(staffId, dateStr, newSlot) {
+      updateWorkLogField(staffId, dateStr, (log) => {
+        log.templateId = newSlot;
+        log.checkedIds = [];
+      }, true);
+    }
+
+    function toggleSkipCash(staffId, dateStr, checked) {
+      updateWorkLogField(staffId, dateStr, (log) => {
+        log.skipCash = checked;
+      }, true);
+    }
+
+    function updateCashCount(staffId, dateStr, denomKey, val) {
+      const count = Math.max(0, parseInt(val, 10) || 0);
+      updateWorkLogField(staffId, dateStr, (log) => {
+        if (!log.cash) log.cash = { c100: 0, c1000: 0, c5000: 0, c10000: 0, c50000: 0 };
+        log.cash[denomKey] = count;
+      }, false);
+
+      const log = state.data.workLogs[`${staffId}_${dateStr}`];
+      const denom = CASH_DENOMS.find(d => d.key === denomKey);
+      const rowSub = document.getElementById(`cash-sub-${denomKey}`);
+      if (rowSub && denom) rowSub.textContent = formatWon(count * denom.value);
+      const totalEl = document.getElementById('cash-grand-total');
+      if (totalEl && log) totalEl.textContent = formatWon(calculateCashTotal(log.cash));
+    }
+
+    function saveWorkLogComplete(staffId, dateStr) {
+      const staff = state.data.staffList.find(s => s.id === staffId);
+      if (!staff) return;
+      const key = `${staffId}_${dateStr}`;
+      const log = getOrCreateWorkLogDraft(staff, dateStr);
+
+      log.equipments = [0, 1, 2, 3].map(i => (document.getElementById(`wl-eq-${i}`)?.value || '').trim());
+      log.memo = (document.getElementById('wl-memo')?.value || '').trim();
+      log.saved = true;
+      log.savedAt = getNowTimeHM();
+
+      state.data.workLogs[key] = log;
+      saveData();
+      showToast('업무일지와 시제가 저장되었습니다! 이제 퇴근하기를 누를 수 있습니다.');
+      render();
+    }
+
+    /**
+     * ============================================================================
+     * Payment Notification & Auth Actions
+     * ============================================================================
+     */
+    function getUnacknowledgedPayments(userId) {
+      const items = [];
+      Object.entries(state.data.payments || {}).forEach(([key, val]) => {
+        if (key.startsWith(`${userId}_`) && val.paid && !val.acknowledged) {
+          const ym = key.replace(`${userId}_`, '');
+          const [y, m] = ym.split('-').map(Number);
+          items.push({ key, year: y, month: m, paidAt: val.paidAt });
+        }
+      });
+      return items.sort((a, b) => b.key.localeCompare(a.key));
+    }
+
+    function acknowledgePayment(paymentKey) {
+      if (state.data.payments[paymentKey]) {
+        state.data.payments[paymentKey].acknowledged = true;
+        saveData();
+        render();
+      }
+    }
+
+    function togglePaymentStatus(userId, year, month) {
+      const key = `${userId}_${getMonthKey(year, month)}`;
+      if (state.data.payments[key]?.paid) {
+        delete state.data.payments[key];
+        showToast(`${month}월 입금완료가 취소되었습니다.`, 'info');
+      } else {
+        state.data.payments[key] = { paid: true, paidAt: getTodayDateStr(), acknowledged: false };
+        showToast(`${month}월 입금완료 처리! 로그인 시 알림이 표시됩니다.`);
+      }
+      saveData();
+      render();
+    }
+
+    function loginAsStaff(staffId) {
+      const staff = state.data.staffList.find(s => s.id === staffId);
+      if (!staff) return;
+      saveSession({ role: 'staff', userId: staff.id, branchId: staff.branchId });
+      showToast(`${staff.name}님으로 자동 로그인되었습니다.`);
+      render();
+    }
+
+    function loginAsTrainer(trainerId) {
+      const tr = state.data.trainers.find(t => t.id === trainerId);
+      if (!tr) return;
+      saveSession({ role: 'trainer', userId: tr.id });
+      showToast(`${tr.name} 트레이너님으로 자동 로그인되었습니다.`);
+      render();
+    }
+
+    function handlePinDigit(d) {
+      if (state.pinInput.length < 4) {
+        state.pinInput += d;
+        render();
+        if (state.pinInput.length === 4) {
+          setTimeout(() => {
+            if (state.pinInput === state.data.adminPin) {
+              saveSession({ role: 'admin' });
+              state.pinInput = '';
+              state.landingStep = 'category';
+              showToast('관리자 모드로 로그인되었습니다.');
+              render();
+            } else {
+              showToast('비밀번호 4자리가 일치하지 않습니다.', 'error');
+              state.pinInput = '';
+              render();
+            }
+          }, 120);
+        }
+      }
+    }
+
+    function handlePinBackspace() {
+      state.pinInput = state.pinInput.slice(0, -1);
+      render();
+    }
+
+    function logout() {
+      saveSession(null);
+      state.landingStep = 'category';
+      state.pinInput = '';
+      showToast('로그아웃되었습니다.', 'info');
+      render();
+    }
+
+    function changeMonth(delta) {
+      let m = state.currentMonth + delta;
+      let y = state.currentYear;
+      if (m < 1) { m = 12; y -= 1; }
+      else if (m > 12) { m = 1; y += 1; }
+      state.currentYear = y;
+      state.currentMonth = m;
+      render();
+    }
+
+    /**
+     * ============================================================================
+     * Modals (Branch, Staff/Trainer Register, Logs, Members, Admin Detail)
+     * ============================================================================
+     */
+    function openAddBranchModal() {
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="modal-enter bg-white w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="text-lg font-extrabold text-slate-900">새 지점 등록</h3>
+              <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <label class="block text-xs font-bold text-slate-600 mb-1.5">지점명 *</label>
+            <input type="text" id="new-branch-name" placeholder="예: 3호점 (강남점)" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold mb-5">
+            <div class="flex gap-2">
+              <button onclick="closeModal()" class="flex-1 py-3 rounded-2xl bg-slate-100 text-slate-600 font-bold text-sm">취소</button>
+              <button onclick="saveNewBranch()" class="flex-[2] py-3 rounded-2xl bg-blue-600 text-white font-bold text-sm">지점 등록</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function saveNewBranch() {
+      const name = (document.getElementById('new-branch-name')?.value || '').trim();
+      if (!name) return showToast('지점명을 입력해주세요.', 'error');
+      const newBranch = { id: 'br_' + Date.now(), name };
+      state.data.branches.push(newBranch);
+      state.selectedBranchIdForLogin = newBranch.id;
+      saveData();
+      closeModal();
+      showToast(`'${name}' 지점이 등록되었습니다.`);
+      render();
+    }
+
+    function openStaffRegisterModal(branchId) {
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="modal-enter bg-white w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl">
+            <div class="flex items-center justify-between mb-4">
+              <div>
+                <span class="text-xs font-bold text-blue-600">${escapeHtml(getBranchName(branchId))}</span>
+                <h3 class="text-lg font-extrabold text-slate-900">신규 직원 등록</h3>
+              </div>
+              <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="space-y-3">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">이름 *</label>
+                <input type="text" id="reg-staff-name" placeholder="예: 홍길동" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+              </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">입사날짜</label>
+                  <input type="date" id="reg-staff-hire" class="w-full px-3 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">전화번호</label>
+                  <input type="tel" id="reg-staff-phone" placeholder="010-0000-0000" class="w-full px-3 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">은행명 *</label>
+                  <input type="text" id="reg-staff-bank" placeholder="예: 카카오뱅크" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">시급 (원) *</label>
+                  <input type="number" step="10" id="reg-staff-wage" value="10030" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold">
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">계좌번호 *</label>
+                <input type="text" id="reg-staff-account" placeholder="예: 3333-01-2345678" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+              </div>
+            </div>
+            <div class="flex gap-2 mt-6">
+              <button onclick="closeModal()" class="flex-1 py-3.5 rounded-2xl bg-slate-100 text-slate-600 font-bold text-sm">취소</button>
+              <button onclick="saveStaffRegistration('${branchId}')" class="flex-[2] py-3.5 rounded-2xl bg-blue-600 text-white font-bold text-sm">등록하고 로그인</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function saveStaffRegistration(branchId) {
+      const name = (document.getElementById('reg-staff-name')?.value || '').trim();
+      const hireDate = (document.getElementById('reg-staff-hire')?.value || '').trim();
+      const phone = (document.getElementById('reg-staff-phone')?.value || '').trim();
+      const bankName = (document.getElementById('reg-staff-bank')?.value || '').trim();
+      const accountNumber = (document.getElementById('reg-staff-account')?.value || '').trim();
+      const hourlyWage = parseInt(document.getElementById('reg-staff-wage')?.value, 10) || 10030;
+      if (!name || !bankName || !accountNumber) return showToast('이름, 은행명, 계좌번호를 모두 입력해주세요.', 'error');
+
+      const newStaff = { id: 'st_' + Date.now(), branchId, name, hireDate, phone, bankName, accountNumber, hourlyWage, assignedTemplate: 'global' };
+      state.data.staffList.push(newStaff);
+      saveData(); closeModal(); loginAsStaff(newStaff.id);
+    }
+
+    function openTrainerRegisterModal() {
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="modal-enter bg-white w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="text-lg font-extrabold text-slate-900">신규 트레이너 등록</h3>
+              <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="space-y-3">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">이름 *</label>
+                <input type="text" id="reg-tr-name" placeholder="예: 박태훈" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+              </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">입사날짜</label>
+                  <input type="date" id="reg-tr-hire" class="w-full px-3 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">전화번호</label>
+                  <input type="tel" id="reg-tr-phone" placeholder="010-0000-0000" class="w-full px-3 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">은행명 *</label>
+                <input type="text" id="reg-tr-bank" placeholder="예: 국민은행" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">계좌번호 *</label>
+                <input type="text" id="reg-tr-account" placeholder="예: 123401-04-567890" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+              </div>
+            </div>
+            <div class="flex gap-2 mt-6">
+              <button onclick="closeModal()" class="flex-1 py-3.5 rounded-2xl bg-slate-100 text-slate-600 font-bold text-sm">취소</button>
+              <button onclick="saveTrainerRegistration()" class="flex-[2] py-3.5 rounded-2xl bg-violet-600 text-white font-bold text-sm">등록하고 로그인</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function saveTrainerRegistration() {
+      const name = (document.getElementById('reg-tr-name')?.value || '').trim();
+      const hireDate = (document.getElementById('reg-tr-hire')?.value || '').trim();
+      const phone = (document.getElementById('reg-tr-phone')?.value || '').trim();
+      const bankName = (document.getElementById('reg-tr-bank')?.value || '').trim();
+      const accountNumber = (document.getElementById('reg-tr-account')?.value || '').trim();
+      if (!name || !bankName || !accountNumber) return showToast('이름, 은행명, 계좌번호를 모두 입력해주세요.', 'error');
+
+      const newTr = { id: 'tr_' + Date.now(), name, hireDate, phone, bankName, accountNumber };
+      state.data.trainers.push(newTr);
+      saveData(); closeModal(); loginAsTrainer(newTr.id);
+    }
+
+    /**
+     * Admin Direct Registration Modals (Staff & Trainer)
+     * - Registers directly into the exact same shared state without switching out of Admin mode
+     */
+    function openAdminAddStaffModal() {
+      const defaultBranchId = (state.adminBranchFilter !== 'all' && state.adminBranchFilter)
+        ? state.adminBranchFilter
+        : (state.data.branches[0]?.id || '');
+
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="modal-enter bg-white w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl">
+            <div class="flex items-center justify-between mb-4">
+              <div>
+                <span class="text-xs font-bold text-emerald-600">관리자 직접 등록</span>
+                <h3 class="text-lg font-extrabold text-slate-900">신규 직원 등록하기</h3>
+              </div>
+              <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="space-y-3">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">소속 지점 *</label>
+                <select id="adm-staff-branch" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold text-slate-800">
+                  ${state.data.branches.map(b => `<option value="${b.id}" ${b.id === defaultBranchId ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">이름 *</label>
+                <input type="text" id="adm-staff-name" placeholder="예: 홍길동" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+              </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">입사날짜</label>
+                  <input type="date" id="adm-staff-hire" class="w-full px-3 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">전화번호</label>
+                  <input type="tel" id="adm-staff-phone" placeholder="010-0000-0000" class="w-full px-3 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">은행명</label>
+                  <input type="text" id="adm-staff-bank" placeholder="예: 카카오뱅크" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">시급 (원) *</label>
+                  <input type="number" step="10" id="adm-staff-wage" value="10030" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold">
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">계좌번호</label>
+                <input type="text" id="adm-staff-account" placeholder="예: 3333-01-2345678 (미입력 시 직원 직접 입력)" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+              </div>
+            </div>
+            <div class="flex gap-2 mt-6">
+              <button onclick="closeModal()" class="flex-1 py-3.5 rounded-2xl bg-slate-100 text-slate-600 font-bold text-sm">취소</button>
+              <button onclick="saveAdminAddStaff()" class="flex-[2] py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm">직원 등록 완료</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function saveAdminAddStaff() {
+      const branchId = document.getElementById('adm-staff-branch')?.value || state.data.branches[0]?.id;
+      const name = (document.getElementById('adm-staff-name')?.value || '').trim();
+      const hireDate = (document.getElementById('adm-staff-hire')?.value || '').trim();
+      const phone = (document.getElementById('adm-staff-phone')?.value || '').trim();
+      const bankName = (document.getElementById('adm-staff-bank')?.value || '').trim();
+      const accountNumber = (document.getElementById('adm-staff-account')?.value || '').trim();
+      const hourlyWage = parseInt(document.getElementById('adm-staff-wage')?.value, 10) || 10030;
+      if (!name) return showToast('직원 이름을 입력해주세요.', 'error');
+
+      const newStaff = { id: 'st_' + Date.now(), branchId, name, hireDate, phone, bankName, accountNumber, hourlyWage, assignedTemplate: 'global' };
+      state.data.staffList.push(newStaff);
+      saveData(); closeModal();
+      showToast(`${name} 직원이 등록되었습니다. (직원 로그인 목록에 즉시 연동)`);
+      render();
+    }
+
+    function openAdminAddTrainerModal() {
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="modal-enter bg-white w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl">
+            <div class="flex items-center justify-between mb-4">
+              <div>
+                <span class="text-xs font-bold text-violet-600">관리자 직접 등록</span>
+                <h3 class="text-lg font-extrabold text-slate-900">신규 트레이너 등록하기</h3>
+              </div>
+              <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="space-y-3">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">이름 *</label>
+                <input type="text" id="adm-tr-name" placeholder="예: 박태훈" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+              </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">입사날짜</label>
+                  <input type="date" id="adm-tr-hire" class="w-full px-3 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">전화번호</label>
+                  <input type="tel" id="adm-tr-phone" placeholder="010-0000-0000" class="w-full px-3 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">은행명</label>
+                <input type="text" id="adm-tr-bank" placeholder="예: 국민은행" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">계좌번호</label>
+                <input type="text" id="adm-tr-account" placeholder="예: 123401-04-567890" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+              </div>
+            </div>
+            <div class="flex gap-2 mt-6">
+              <button onclick="closeModal()" class="flex-1 py-3.5 rounded-2xl bg-slate-100 text-slate-600 font-bold text-sm">취소</button>
+              <button onclick="saveAdminAddTrainer()" class="flex-[2] py-3.5 rounded-2xl bg-violet-600 hover:bg-violet-700 text-white font-extrabold text-sm">트레이너 등록 완료</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function saveAdminAddTrainer() {
+      const name = (document.getElementById('adm-tr-name')?.value || '').trim();
+      const hireDate = (document.getElementById('adm-tr-hire')?.value || '').trim();
+      const phone = (document.getElementById('adm-tr-phone')?.value || '').trim();
+      const bankName = (document.getElementById('adm-tr-bank')?.value || '').trim();
+      const accountNumber = (document.getElementById('adm-tr-account')?.value || '').trim();
+      if (!name) return showToast('트레이너 이름을 입력해주세요.', 'error');
+
+      const newTr = { id: 'tr_' + Date.now(), name, hireDate, phone, bankName, accountNumber };
+      state.data.trainers.push(newTr);
+      saveData(); closeModal();
+      showToast(`${name} 트레이너가 등록되었습니다.`);
+      render();
+    }
+
+    function openStaffLogModal(staffId, dateStr) {
+      const staff = state.data.staffList.find(s => s.id === staffId);
+      if (!staff) return;
+      const existing = state.data.staffLogs[`${staffId}_${dateStr}`] || { startTime: '09:00', endTime: '15:00', hours: '', memo: '' };
+      const [y, m, d] = dateStr.split('-').map(Number);
+
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="modal-enter bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl">
+            <div class="flex items-center justify-between mb-4">
+              <div>
+                <span class="text-xs font-bold text-blue-600">${escapeHtml(staff.name)} · 시급 ${staff.hourlyWage.toLocaleString()}원</span>
+                <h3 class="text-lg font-extrabold text-slate-900">${y}년 ${m}월 ${d}일 근무 기록</h3>
+              </div>
+              <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="space-y-4">
+              <div class="grid grid-cols-2 gap-2.5 bg-slate-50 p-3.5 rounded-2xl border border-slate-200/70">
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-500 mb-1">출근 시간</label>
+                  <input type="time" id="sl-start" value="${existing.startTime || '09:00'}" onchange="calcStaffModalHours()" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold">
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-500 mb-1">퇴근 시간</label>
+                  <input type="time" id="sl-end" value="${existing.endTime || '15:00'}" onchange="calcStaffModalHours()" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold">
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1.5">근무 시간</label>
+                <div class="relative">
+                  <input type="number" step="0.5" min="0" max="24" id="sl-hours" value="${existing.hours}" placeholder="예: 6" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-base font-extrabold">
+                  <span class="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">시간</span>
+                </div>
+                <div class="flex gap-1.5 mt-2">
+                  ${[3, 4, 5, 6, 8].map(h => `<button type="button" onclick="document.getElementById('sl-hours').value=${h}" class="flex-1 py-1.5 rounded-xl bg-slate-100 hover:bg-blue-50 text-xs font-bold text-slate-600">${h}h</button>`).join('')}
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1.5">메모</label>
+                <input type="text" id="sl-memo" value="${escapeHtml(existing.memo || '')}" placeholder="예: 오전 오픈 근무" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm">
+              </div>
+            </div>
+            <div class="flex gap-2 mt-6">
+              ${existing.hours ? `<button onclick="deleteStaffLog('${staffId}', '${dateStr}')" class="px-4 py-3.5 rounded-2xl bg-rose-50 text-rose-600 font-bold text-sm"><i class="fa-regular fa-trash-can"></i></button>` : ''}
+              <button onclick="closeModal()" class="flex-1 py-3.5 rounded-2xl bg-slate-100 text-slate-600 font-bold text-sm">취소</button>
+              <button onclick="saveStaffLog('${staffId}', '${dateStr}')" class="flex-[2] py-3.5 rounded-2xl bg-blue-600 text-white font-bold text-sm">저장하기</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function calcStaffModalHours() {
+      const s = document.getElementById('sl-start')?.value;
+      const e = document.getElementById('sl-end')?.value;
+      if (!s || !e) return;
+      const [sh, sm] = s.split(':').map(Number);
+      const [eh, em] = e.split(':').map(Number);
+      let diff = (eh * 60 + em) - (sh * 60 + sm);
+      if (diff < 0) diff += 24 * 60;
+      const el = document.getElementById('sl-hours');
+      if (el) el.value = Math.round((diff / 60) * 2) / 2;
+    }
+
+    function saveStaffLog(staffId, dateStr) {
+      const hours = parseFloat(document.getElementById('sl-hours')?.value) || 0;
+      const startTime = document.getElementById('sl-start')?.value || '';
+      const endTime = document.getElementById('sl-end')?.value || '';
+      const memo = (document.getElementById('sl-memo')?.value || '').trim();
+      const key = `${staffId}_${dateStr}`;
+      if (hours <= 0) delete state.data.staffLogs[key];
+      else state.data.staffLogs[key] = { startTime, endTime, hours, memo };
+      saveData(); closeModal(); showToast('근무 기록이 저장되었습니다.'); render();
+    }
+
+    function deleteStaffLog(staffId, dateStr) {
+      delete state.data.staffLogs[`${staffId}_${dateStr}`];
+      saveData(); closeModal(); showToast('근무 기록이 삭제되었습니다.', 'info'); render();
+    }
+
+    function openMemberRegisterModal(trainerId) {
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="modal-enter bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="text-lg font-extrabold text-slate-900">회원 등록하기</h3>
+              <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="space-y-3.5">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">회원 이름 *</label>
+                <input type="text" id="mem-name" placeholder="예: 김철수" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+              </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">가입 금액 (원) *</label>
+                  <input type="number" step="10000" id="mem-package" placeholder="예: 1200000" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold">
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">개인당 수업료 (1회) *</label>
+                  <input type="number" step="1000" id="mem-fee" placeholder="예: 35000" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold">
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">총 등록 회차 (선택)</label>
+                <input type="number" id="mem-total" placeholder="예: 20" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold">
+              </div>
+            </div>
+            <div class="flex gap-2 mt-6">
+              <button onclick="closeModal()" class="flex-1 py-3.5 rounded-2xl bg-slate-100 text-slate-600 font-bold text-sm">취소</button>
+              <button onclick="saveNewMember('${trainerId}')" class="flex-[2] py-3.5 rounded-2xl bg-violet-600 text-white font-bold text-sm">회원 등록</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function saveNewMember(trainerId) {
+      const name = (document.getElementById('mem-name')?.value || '').trim();
+      const packageAmount = parseInt(document.getElementById('mem-package')?.value, 10) || 0;
+      const sessionFee = parseInt(document.getElementById('mem-fee')?.value, 10) || 0;
+      const totalSessions = parseInt(document.getElementById('mem-total')?.value, 10) || 0;
+      if (!name || sessionFee <= 0) return showToast('회원 이름과 1회당 수업료를 입력해주세요.', 'error');
+      state.data.trainerMembers.push({ id: 'mem_' + Date.now(), trainerId, name, packageAmount, sessionFee, totalSessions });
+      saveData(); closeModal(); showToast(`${name} 회원이 등록되었습니다.`); render();
+    }
+
+    function openSessionLogModal(trainerId, dateStr) {
+      const members = state.data.trainerMembers.filter(m => m.trainerId === trainerId);
+      if (members.length === 0) {
+        showToast('먼저 [회원 등록하기]로 회원을 등록해주세요.', 'error');
+        return openMemberRegisterModal(trainerId);
+      }
+      const firstMem = members[0];
+      const nextNum = getMemberCompletedCount(firstMem.id) + 1;
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="modal-enter bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl">
+            <div class="flex items-center justify-between mb-4">
+              <div>
+                <span class="text-xs font-bold text-violet-600">${dateStr}</span>
+                <h3 class="text-lg font-extrabold text-slate-900">수업 기록하기</h3>
+              </div>
+              <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="space-y-3.5">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">수업 회원 선택 *</label>
+                <select id="ses-member" onchange="onSessionMemberChange()" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold">
+                  ${members.map(m => `<option value="${m.id}">${escapeHtml(m.name)} (현재 ${getMemberCompletedCount(m.id)}회차)</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">진행 회차 *</label>
+                <input type="number" min="1" id="ses-number" value="${nextNum}" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-extrabold">
+              </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">가입 금액 (원)</label>
+                  <input type="number" id="ses-package" value="${firstMem.packageAmount}" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold">
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">1회당 수업료 (원) *</label>
+                  <input type="number" id="ses-fee" value="${firstMem.sessionFee}" class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold">
+                </div>
+              </div>
+            </div>
+            <div class="flex gap-2 mt-6">
+              <button onclick="closeModal()" class="flex-1 py-3.5 rounded-2xl bg-slate-100 text-slate-600 font-bold text-sm">취소</button>
+              <button onclick="saveSessionLog('${trainerId}', '${dateStr}')" class="flex-[2] py-3.5 rounded-2xl bg-violet-600 text-white font-bold text-sm">수업 저장</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function onSessionMemberChange() {
+      const memId = document.getElementById('ses-member')?.value;
+      const mem = state.data.trainerMembers.find(m => m.id === memId);
+      if (!mem) return;
+      document.getElementById('ses-number').value = getMemberCompletedCount(mem.id) + 1;
+      document.getElementById('ses-package').value = mem.packageAmount;
+      document.getElementById('ses-fee').value = mem.sessionFee;
+    }
+
+    function saveSessionLog(trainerId, dateStr) {
+      const memberId = document.getElementById('ses-member')?.value;
+      const mem = state.data.trainerMembers.find(m => m.id === memberId);
+      const sessionNumber = parseInt(document.getElementById('ses-number')?.value, 10) || 1;
+      const packageAmount = parseInt(document.getElementById('ses-package')?.value, 10) || 0;
+      const sessionFee = parseInt(document.getElementById('ses-fee')?.value, 10) || 0;
+      if (!mem || sessionFee <= 0) return showToast('회원과 수업료를 확인해주세요.', 'error');
+      state.data.trainerSessions.push({
+        id: 'ses_' + Date.now(), trainerId, memberId: mem.id, memberName: mem.name, date: dateStr, sessionNumber, packageAmount, sessionFee
+      });
+      saveData(); closeModal(); showToast(`${mem.name} 회원 ${sessionNumber}회차 수업이 기록되었습니다.`); render();
+    }
+
+    function deleteSessionLog(sessionId) {
+      state.data.trainerSessions = state.data.trainerSessions.filter(s => s.id !== sessionId);
+      saveData(); showToast('수업 기록이 삭제되었습니다.', 'info'); render();
+    }
+
+    function openAdminDetailModal(role, userId) {
+      const prev = getPrevMonth(state.currentYear, state.currentMonth);
+      const curYear = state.currentYear;
+      const curMonth = state.currentMonth;
+
+      if (role === 'staff') {
+        const staff = state.data.staffList.find(s => s.id === userId);
+        if (!staff) return;
+        const prevCalc = calculateStaffPayroll(staff, prev.year, prev.month);
+        const curCalc = calculateStaffPayroll(staff, curYear, curMonth);
+        const prevPaid = Boolean(state.data.payments[`${staff.id}_${getMonthKey(prev.year, prev.month)}`]?.paid);
+
+        const payslipText = [
+          `[모두의 근무] ${staff.name}님 급여 정산 (${getBranchName(staff.branchId)})`,
+          `■ 계좌: ${staff.bankName} ${staff.accountNumber}`,
+          `[전달 ${prev.month}월 확정] ${prevCalc.totalHours}h / 기본급 ${formatWon(prevCalc.basePay)} + 주휴 ${formatWon(prevCalc.holidayPay)} = ${formatWon(prevCalc.totalPay)}`,
+          `[이번달 ${curMonth}월 중간정산] ${curCalc.totalHours}h / 합계 ${formatWon(curCalc.totalPay)}`
+        ].join('\n');
+
+        document.getElementById('modal-root').innerHTML = `
+          <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+            <div class="modal-enter bg-white w-full sm:max-w-lg max-h-[85vh] flex flex-col rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
+              <div class="px-6 pt-5 pb-4 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                  <span class="text-xs font-bold text-blue-600">${escapeHtml(getBranchName(staff.branchId))} · 시급 ${staff.hourlyWage.toLocaleString()}원</span>
+                  <h3 class="text-lg font-extrabold text-slate-900">${escapeHtml(staff.name)} 상세 정산</h3>
+                </div>
+                <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
+              </div>
+              <div class="p-5 overflow-y-auto space-y-3.5">
+                <div class="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 space-y-1.5 text-xs">
+                  <div class="flex items-center justify-between">
+                    <span class="text-slate-400 font-bold">입금 계좌</span>
+                    <button onclick="copyText('${escapeHtml(staff.bankName)} ${escapeHtml(staff.accountNumber)}', '계좌번호가 복사되었습니다!')" class="text-blue-600 font-bold">계좌 복사</button>
+                  </div>
+                  <div class="text-sm font-extrabold text-slate-800">${escapeHtml(staff.bankName)} ${escapeHtml(staff.accountNumber)}</div>
+                  <div class="text-slate-500 pt-1">전화: <strong>${escapeHtml(staff.phone || '미등록')}</strong> · 입사일: <strong>${escapeHtml(staff.hireDate || '미등록')}</strong></div>
+                </div>
+                <div class="rounded-2xl border ${prevPaid ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200'} p-4">
+                  <div class="flex items-center justify-between mb-1">
+                    <span class="text-xs font-extrabold text-slate-700">전달 (${prev.month}월 확정)</span>
+                    <button onclick="togglePaymentStatus('${staff.id}', ${prev.year}, ${prev.month}); openAdminDetailModal('staff', '${staff.id}');"
+                      class="px-3 py-1.5 rounded-xl text-xs font-extrabold ${prevPaid ? 'bg-emerald-600 text-white' : 'bg-blue-600 text-white'}">
+                      ${prevPaid ? '입금완료 ✓' : '입금완료 처리'}
+                    </button>
+                  </div>
+                  <div class="text-xl font-extrabold text-slate-900">${formatWon(prevCalc.totalPay)}</div>
+                  <div class="text-xs text-slate-500 mt-1">${prevCalc.totalHours}시간 · 기본급 ${formatWon(prevCalc.basePay)} + 주휴 ${formatWon(prevCalc.holidayPay)}</div>
+                </div>
+                <div class="rounded-2xl border border-blue-200 bg-blue-50/30 p-4">
+                  <div class="text-xs font-extrabold text-blue-700 mb-1">이번달 (${curMonth}월 중간정산)</div>
+                  <div class="text-xl font-extrabold text-blue-700">${formatWon(curCalc.totalPay)}</div>
+                  <div class="text-xs text-slate-600 mt-1">현재까지 ${curCalc.totalHours}시간 · 기본급 ${formatWon(curCalc.basePay)} + 주휴 ${formatWon(curCalc.holidayPay)}</div>
+                </div>
+              </div>
+              <div class="px-5 py-4 border-t border-slate-100 flex gap-2">
+                <button onclick="copyText(\`${payslipText.replace(/`/g, '')}\`, '카톡용 급여명세서가 복사되었습니다!')" class="flex-1 py-3 rounded-2xl kakao-btn font-extrabold text-xs sm:text-sm">
+                  <i class="fa-solid fa-comment mr-1"></i>카톡 명세서 복사
+                </button>
+                <button onclick="openDetailedProfileModal('staff', '${staff.id}', true)" class="px-4 py-3 rounded-2xl bg-slate-900 text-white font-bold text-xs">상세정보 수정</button>
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        const tr = state.data.trainers.find(t => t.id === userId);
+        if (!tr) return;
+        const prevCalc = calculateTrainerPayroll(tr.id, prev.year, prev.month);
+        const curCalc = calculateTrainerPayroll(tr.id, curYear, curMonth);
+        const prevPaid = Boolean(state.data.payments[`${tr.id}_${getMonthKey(prev.year, prev.month)}`]?.paid);
+
+        const payslipText = `[모두의 근무] ${tr.name} 트레이너 정산\n계좌: ${tr.bankName} ${tr.accountNumber}\n전달(${prev.month}월): ${prevCalc.totalCount}회 / ${formatWon(prevCalc.totalFee)}\n이번달(${curMonth}월): ${curCalc.totalCount}회 / ${formatWon(curCalc.totalFee)}`;
+
+        document.getElementById('modal-root').innerHTML = `
+          <div class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+            <div class="modal-enter bg-white w-full sm:max-w-lg max-h-[85vh] flex flex-col rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
+              <div class="px-6 pt-5 pb-4 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                  <span class="text-xs font-bold text-violet-600">트레이너 · 매달 10일 정산</span>
+                  <h3 class="text-lg font-extrabold text-slate-900">${escapeHtml(tr.name)} 상세 정산</h3>
+                </div>
+                <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
+              </div>
+              <div class="p-5 overflow-y-auto space-y-3.5">
+                <div class="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 space-y-1.5 text-xs">
+                  <div class="flex items-center justify-between">
+                    <span class="text-slate-400 font-bold">입금 계좌</span>
+                    <button onclick="copyText('${escapeHtml(tr.bankName)} ${escapeHtml(tr.accountNumber)}', '계좌번호가 복사되었습니다!')" class="text-violet-600 font-bold">계좌 복사</button>
+                  </div>
+                  <div class="text-sm font-extrabold text-slate-800">${escapeHtml(tr.bankName)} ${escapeHtml(tr.accountNumber)}</div>
+                  <div class="text-slate-500 pt-1">전화: <strong>${escapeHtml(tr.phone || '미등록')}</strong> · 입사일: <strong>${escapeHtml(tr.hireDate || '미등록')}</strong></div>
+                </div>
+                <div class="rounded-2xl border ${prevPaid ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200'} p-4">
+                  <div class="flex items-center justify-between mb-1">
+                    <span class="text-xs font-extrabold text-slate-700">전달 (${prev.month}월 확정 · ${prevCalc.totalCount}회)</span>
+                    <button onclick="togglePaymentStatus('${tr.id}', ${prev.year}, ${prev.month}); openAdminDetailModal('trainer', '${tr.id}');"
+                      class="px-3 py-1.5 rounded-xl text-xs font-extrabold ${prevPaid ? 'bg-emerald-600 text-white' : 'bg-violet-600 text-white'}">
+                      ${prevPaid ? '입금완료 ✓' : '입금완료 처리'}
+                    </button>
+                  </div>
+                  <div class="text-xl font-extrabold text-slate-900">${formatWon(prevCalc.totalFee)}</div>
+                </div>
+                <div class="rounded-2xl border border-violet-200 bg-violet-50/30 p-4">
+                  <div class="text-xs font-extrabold text-violet-700 mb-1">이번달 (${curMonth}월 중간정산 · ${curCalc.totalCount}회)</div>
+                  <div class="text-xl font-extrabold text-violet-700">${formatWon(curCalc.totalFee)}</div>
+                </div>
+              </div>
+              <div class="px-5 py-4 border-t border-slate-100 flex gap-2">
+                <button onclick="copyText(\`${payslipText.replace(/`/g, '')}\`, '카톡용 명세서가 복사되었습니다!')" class="flex-1 py-3 rounded-2xl kakao-btn font-extrabold text-xs sm:text-sm">
+                  <i class="fa-solid fa-comment mr-1"></i>카톡 명세서 복사
+                </button>
+                <button onclick="openDetailedProfileModal('trainer', '${tr.id}', true)" class="px-4 py-3 rounded-2xl bg-slate-900 text-white font-bold text-xs">상세정보 수정</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    /**
+     * ============================================================================
+     * Shared UI Partials: Payment Banner & Attendance Camera Card
+     * ============================================================================
+     */
+    function renderPaymentBanners(userId, role) {
+      const unread = getUnacknowledgedPayments(userId);
+      if (unread.length === 0) return '';
+      const label = role === 'trainer' ? '월급(수업료)이' : '월급이';
+      return unread.map(item => `
+        <div class="bg-gradient-to-r from-emerald-500 to-teal-500 text-white rounded-2xl p-4 shadow-md flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5">
+            <span class="text-xl">🎉</span>
+            <div>
+              <div class="text-sm font-extrabold">${item.month}월 ${label} 입금되었습니다 ^^</div>
+              <div class="text-[11px] text-emerald-100">관리자 입금확인 완료 (${item.paidAt})</div>
+            </div>
+          </div>
+          <button onclick="acknowledgePayment('${item.key}')" class="px-3.5 py-1.5 rounded-xl bg-white text-emerald-700 text-xs font-extrabold shrink-0">확인</button>
+        </div>
+      `).join('');
+    }
+
+    function renderAttendanceCard(role, userId) {
+      const att = state.data.attendance[userId];
+      const today = getTodayDateStr();
+      const isWorking = att && att.status === 'working';
+      const isDoneToday = att && att.status === 'done' && att.date === today;
+      const hasTodayPhoto = att && att.photoDataUrl && att.date === today;
+      const lastMsg = att?.lastMessage || '';
+
+      return `
+        <section class="bg-white rounded-3xl p-4 sm:p-5 shadow-xs border border-slate-200/70 space-y-3.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full ${isWorking ? 'bg-emerald-500 animate-pulse' : isDoneToday ? 'bg-slate-400' : 'bg-slate-300'}"></span>
+              <h2 class="text-sm font-extrabold text-slate-900">출근 / 퇴근 기록</h2>
+              <span class="px-2 py-0.5 rounded-lg text-[11px] font-bold ${isWorking ? 'bg-emerald-50 text-emerald-700' : isDoneToday ? 'bg-slate-100 text-slate-700' : 'bg-slate-100 text-slate-500'}">
+                ${isWorking ? `근무중 (${att.clockIn}~)` : isDoneToday ? `퇴근완료 (${att.clockOut})` : '출근 전'}
+              </span>
+            </div>
+            <span class="text-[10px] font-semibold text-slate-400">
+              <i class="fa-solid fa-broom text-emerald-500 mr-0.5"></i>전날 출근 사진 자동 삭제
+            </span>
+          </div>
+
+          ${role === 'trainer' ? `
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-bold text-slate-500 shrink-0">근무 지점:</span>
+              <select onchange="state.trainerSelectedBranch=this.value;" class="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800">
+                ${state.data.branches.map(b => `<option value="${escapeHtml(b.name)}" ${state.trainerSelectedBranch === b.name ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('')}
+                <option value="센터" ${state.trainerSelectedBranch === '센터' ? 'selected' : ''}>센터</option>
+              </select>
+            </div>
+          ` : ''}
+
+          <!-- Always Visible Side-by-Side [출근하기] & [퇴근하기] -->
+          <div class="grid grid-cols-2 gap-2.5">
+            <button type="button" onclick="openCameraCheckInModal('${role}', '${userId}')"
+              class="py-3.5 px-3 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 transition shadow-xs
+                ${isWorking ? 'bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100' : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20'}">
+              <i class="fa-solid fa-camera"></i>
+              <span>${isWorking ? '출근 재촬영' : '출근하기'}</span>
+            </button>
+            <button type="button" onclick="initiateClockOut('${role}', '${userId}')"
+              class="py-3.5 px-3 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 transition shadow-xs
+                ${isWorking ? 'bg-slate-900 hover:bg-slate-800 text-white shadow-slate-900/20' : 'bg-rose-600 hover:bg-rose-700 text-white shadow-rose-600/20'}">
+              <i class="fa-solid fa-door-open"></i>
+              <span>퇴근하기</span>
+            </button>
+          </div>
+
+          ${(hasTodayPhoto || lastMsg) ? `
+            <div class="bg-slate-50 rounded-2xl p-3.5 border border-slate-200/70 space-y-3">
+              ${hasTodayPhoto ? `
+                <div class="relative rounded-2xl overflow-hidden border border-slate-200 bg-black">
+                  <img src="${att.photoDataUrl}" alt="출근 인증 사진" class="w-full max-h-60 object-cover">
+                  <button onclick="downloadPhoto('${att.photoDataUrl}', '${escapeHtml(att.photoFilename || `출근인증_${att.date}.png`)}')"
+                    class="absolute top-2.5 right-2.5 px-3 py-1.5 rounded-xl bg-black/70 hover:bg-black/85 text-white text-[11px] font-extrabold backdrop-blur-xs shadow">
+                    <i class="fa-solid fa-download mr-1"></i>다운로드
+                  </button>
+                </div>
+              ` : ''}
+              ${lastMsg ? `
+                <div class="text-xs font-semibold text-slate-700 leading-relaxed">
+                  <i class="fa-regular fa-comment-dots text-blue-500 mr-1"></i>${escapeHtml(lastMsg)}
+                </div>
+              ` : ''}
+              <div class="grid ${hasTodayPhoto ? 'grid-cols-2' : 'grid-cols-1'} gap-2">
+                ${hasTodayPhoto ? `
+                  <button onclick="downloadPhoto('${att.photoDataUrl}', '${escapeHtml(att.photoFilename || `출근인증_${att.date}.png`)}')"
+                    class="py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition shadow-xs">
+                    <i class="fa-solid fa-download"></i> 📥 출근 사진 다운로드
+                  </button>
+                ` : ''}
+                <button onclick="shareAttendanceToKakao('${userId}')"
+                  class="py-2.5 rounded-xl kakao-btn font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition shadow-xs">
+                  <i class="fa-solid fa-comment"></i> 카톡으로 보내기
+                </button>
+              </div>
+            </div>
+          ` : ''}
+        </section>
+      `;
+    }
+
+    /**
+     * ============================================================================
+     * VIEW 1: Landing Cover Screen ("모두의 근무")
+     * ============================================================================
+     */
+    function renderLanding() {
+      return `
+        <div class="flex-1 flex flex-col items-center justify-center px-4 py-10">
+          <div class="text-center mb-8">
+            <div class="inline-flex items-center justify-center w-16 h-16 rounded-3xl bg-blue-600 text-white shadow-xl shadow-blue-600/20 mb-4">
+              <i class="fa-solid fa-briefcase-clock text-2xl"></i>
+            </div>
+            <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">모두의 근무</h1>
+            <p class="text-sm text-slate-500 mt-1">실시간 카메라 출근 · 통합 업무일지 · 급여 정산</p>
+          </div>
+
+          <div class="w-full max-w-md">
+            ${state.landingStep === 'category' ? `
+              <div class="space-y-3">
+                <button onclick="state.landingStep='staff_branch'; render();"
+                  class="w-full bg-white hover:bg-blue-50/40 border-2 border-slate-200/80 hover:border-blue-500 rounded-3xl p-5 flex items-center justify-between transition shadow-xs group">
+                  <div class="flex items-center gap-4">
+                    <div class="w-12 h-12 rounded-2xl bg-blue-100 text-blue-600 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center transition">
+                      <i class="fa-solid fa-user-clock text-xl"></i>
+                    </div>
+                    <div class="text-left">
+                      <div class="text-lg font-extrabold text-slate-900">직원</div>
+                      <div class="text-xs text-slate-500 mt-0.5">지점 선택 · 카메라 출근 · 업무일지 · 주휴수당</div>
+                    </div>
+                  </div>
+                  <i class="fa-solid fa-chevron-right text-slate-300 group-hover:text-blue-600"></i>
+                </button>
+
+                <button onclick="state.landingStep='trainer_pick'; render();"
+                  class="w-full bg-white hover:bg-violet-50/40 border-2 border-slate-200/80 hover:border-violet-500 rounded-3xl p-5 flex items-center justify-between transition shadow-xs group">
+                  <div class="flex items-center gap-4">
+                    <div class="w-12 h-12 rounded-2xl bg-violet-100 text-violet-600 group-hover:bg-violet-600 group-hover:text-white flex items-center justify-center transition">
+                      <i class="fa-solid fa-dumbbell text-xl"></i>
+                    </div>
+                    <div class="text-left">
+                      <div class="text-lg font-extrabold text-slate-900">트레이너</div>
+                      <div class="text-xs text-slate-500 mt-0.5">바로 입장 · 카메라 출근 · 회원/수업료 관리</div>
+                    </div>
+                  </div>
+                  <i class="fa-solid fa-chevron-right text-slate-300 group-hover:text-violet-600"></i>
+                </button>
+
+                <button onclick="state.landingStep='admin_pin'; state.pinInput=''; render();"
+                  class="w-full bg-white hover:bg-emerald-50/40 border-2 border-slate-200/80 hover:border-emerald-500 rounded-3xl p-5 flex items-center justify-between transition shadow-xs group">
+                  <div class="flex items-center gap-4">
+                    <div class="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white flex items-center justify-center transition">
+                      <i class="fa-solid fa-shield-halved text-xl"></i>
+                    </div>
+                    <div class="text-left">
+                      <div class="text-lg font-extrabold text-slate-900">관리자</div>
+                      <div class="text-xs text-slate-500 mt-0.5">급여정산 · 통합양식(1·2·3) · 출근사진 · 일지확인</div>
+                    </div>
+                  </div>
+                  <i class="fa-solid fa-chevron-right text-slate-300 group-hover:text-emerald-600"></i>
+                </button>
+              </div>
+              <p class="text-center text-xs text-slate-400 mt-5">
+                <i class="fa-solid fa-bolt text-amber-400 mr-1"></i>최초 로그인 후 다음 접속 시 자동 로그인됩니다
+              </p>
+            ` : ''}
+
+            ${state.landingStep === 'staff_branch' ? `
+              <div class="modal-enter bg-white rounded-3xl shadow-sm border border-slate-200/80 p-5 sm:p-6 space-y-6">
+                <div class="flex items-center gap-3">
+                  <button onclick="state.landingStep='category'; render();" class="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center"><i class="fa-solid fa-arrow-left text-sm"></i></button>
+                  <div>
+                    <h2 class="text-lg font-extrabold text-slate-900">직원 지점 및 본인 선택</h2>
+                    <p class="text-xs text-slate-500">1) 지점 선택/등록 → 2) 이름 선택 (개인정보 보호)</p>
+                  </div>
+                </div>
+
+                <div>
+                  <div class="flex items-center justify-between mb-2.5">
+                    <span class="text-xs font-extrabold text-blue-600">STEP 1. 지점 선택 / 등록</span>
+                    <button onclick="openAddBranchModal()" class="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-600 text-xs font-bold">+ 지점 등록</button>
+                  </div>
+                  <div class="flex flex-wrap gap-2">
+                    ${state.data.branches.map(b => `
+                      <button onclick="state.selectedBranchIdForLogin='${b.id}'; render();"
+                        class="px-4 py-2.5 rounded-2xl text-sm font-bold transition border
+                          ${state.selectedBranchIdForLogin === b.id ? 'bg-blue-600 text-white border-blue-600' : 'bg-slate-50 text-slate-600 border-slate-200'}">
+                        ${escapeHtml(b.name)}
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+
+                <div class="pt-4 border-t border-slate-100">
+                  <div class="flex items-center justify-between mb-2.5">
+                    <span class="text-xs font-extrabold text-slate-700">STEP 2. 직원 선택 (${escapeHtml(getBranchName(state.selectedBranchIdForLogin))})</span>
+                    <button onclick="openStaffRegisterModal('${state.selectedBranchIdForLogin}')" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-xs">+ 내 정보 입력하기</button>
+                  </div>
+                  <div class="space-y-2">
+                    ${(() => {
+                      const list = state.data.staffList.filter(s => s.branchId === state.selectedBranchIdForLogin);
+                      if (list.length === 0) return `<div class="text-xs text-slate-400 bg-slate-50 rounded-2xl p-5 text-center">등록된 직원이 없습니다. 아래 버튼을 눌러 직접 등록하세요.</div>`;
+                      // PRIVACY: Show ONLY Name! Hide bank account, phone, wage.
+                      return list.map(st => `
+                        <button onclick="loginAsStaff('${st.id}')" class="w-full p-3.5 rounded-2xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/30 flex items-center justify-between transition group">
+                          <div class="flex items-center gap-3">
+                            <div class="w-9 h-9 rounded-full bg-blue-100 text-blue-700 font-extrabold text-sm flex items-center justify-center shrink-0">
+                              ${escapeHtml(st.name.slice(0, 1))}
+                            </div>
+                            <span class="font-extrabold text-slate-900 text-sm">${escapeHtml(st.name)}</span>
+                          </div>
+                          <span class="px-3 py-1.5 rounded-xl bg-blue-50 group-hover:bg-blue-600 group-hover:text-white text-blue-600 text-xs font-bold transition flex items-center gap-1">
+                            입장 <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                          </span>
+                        </button>
+                      `).join('');
+                    })()}
+                  </div>
+                  <button onclick="openStaffRegisterModal('${state.selectedBranchIdForLogin}')"
+                    class="w-full mt-3 py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-sm transition">
+                    <i class="fa-solid fa-user-plus"></i> + 내 정보 입력하기 (신규 직원 직접 등록)
+                  </button>
+                </div>
+              </div>
+            ` : ''}
+
+            ${state.landingStep === 'trainer_pick' ? `
+              <div class="modal-enter bg-white rounded-3xl shadow-sm border border-slate-200/80 p-5 sm:p-6 space-y-4">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-3">
+                    <button onclick="state.landingStep='category'; render();" class="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center"><i class="fa-solid fa-arrow-left text-sm"></i></button>
+                    <div>
+                      <h2 class="text-lg font-extrabold text-slate-900">트레이너 로그인</h2>
+                      <p class="text-xs text-slate-500">지점 선택 없이 바로 입장합니다</p>
+                    </div>
+                  </div>
+                  <button onclick="openTrainerRegisterModal()" class="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-extrabold">+ 내 정보 입력하기</button>
+                </div>
+                <div class="space-y-2">
+                  ${state.data.trainers.map(tr => `
+                    <button onclick="loginAsTrainer('${tr.id}')" class="w-full p-3.5 rounded-2xl border border-slate-200 hover:border-violet-500 flex items-center justify-between transition group">
+                      <div class="flex items-center gap-3">
+                        <div class="w-9 h-9 rounded-full bg-violet-100 text-violet-700 font-extrabold text-sm flex items-center justify-center shrink-0">
+                          ${escapeHtml(tr.name.slice(0, 1))}
+                        </div>
+                        <span class="font-extrabold text-slate-900 text-sm">${escapeHtml(tr.name)} 트레이너</span>
+                      </div>
+                      <span class="px-3 py-1.5 rounded-xl bg-violet-50 group-hover:bg-violet-600 group-hover:text-white text-violet-700 text-xs font-bold transition">입장</span>
+                    </button>
+                  `).join('')}
+                </div>
+                <button onclick="openTrainerRegisterModal()"
+                  class="w-full py-3.5 rounded-2xl bg-violet-600 hover:bg-violet-700 text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-sm transition">
+                  <i class="fa-solid fa-user-plus"></i> + 내 정보 입력하기 (신규 트레이너 직접 등록)
+                </button>
+              </div>
+            ` : ''}
+
+            ${state.landingStep === 'trainer_pick' ? `
+              <div class="modal-enter bg-white rounded-3xl shadow-sm border border-slate-200/80 p-5 sm:p-6 space-y-4">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-3">
+                    <button onclick="state.landingStep='category'; render();" class="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center"><i class="fa-solid fa-arrow-left text-sm"></i></button>
+                    <div>
+                      <h2 class="text-lg font-extrabold text-slate-900">트레이너 로그인</h2>
+                      <p class="text-xs text-slate-500">지점 선택 없이 바로 입장합니다</p>
+                    </div>
+                  </div>
+                  <button onclick="openTrainerRegisterModal()" class="px-3 py-1.5 rounded-xl bg-violet-600 text-white text-xs font-bold">+ 신규 등록</button>
+                </div>
+                <div class="space-y-2">
+                  ${state.data.trainers.map(tr => `
+                    <button onclick="loginAsTrainer('${tr.id}')" class="w-full p-3.5 rounded-2xl border border-slate-200 hover:border-violet-500 flex items-center justify-between transition group">
+                      <div class="flex items-center gap-3">
+                        <div class="w-9 h-9 rounded-full bg-violet-100 text-violet-700 font-extrabold text-sm flex items-center justify-center shrink-0">
+                          ${escapeHtml(tr.name.slice(0, 1))}
+                        </div>
+                        <span class="font-extrabold text-slate-900 text-sm">${escapeHtml(tr.name)} 트레이너</span>
+                      </div>
+                      <span class="px-3 py-1.5 rounded-xl bg-violet-50 group-hover:bg-violet-600 group-hover:text-white text-violet-700 text-xs font-bold transition">입장</span>
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+            ${state.landingStep === 'admin_pin' ? `
+              <div class="modal-enter bg-white rounded-3xl shadow-sm border border-slate-200/80 p-6">
+                <div class="flex items-center gap-3 mb-5">
+                  <button onclick="state.landingStep='category'; state.pinInput=''; render();" class="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center"><i class="fa-solid fa-arrow-left text-sm"></i></button>
+                  <div>
+                    <h2 class="text-lg font-extrabold text-slate-900">관리자 비밀번호</h2>
+                    <p class="text-xs text-slate-500">뒷번호 4자리 입력 (초기값: <strong class="text-emerald-600">${escapeHtml(state.data.adminPin)}</strong>)</p>
+                  </div>
+                </div>
+                <div class="flex justify-center gap-3 my-6">
+                  ${[0, 1, 2, 3].map(i => `
+                    <div class="w-12 h-14 rounded-2xl border-2 flex items-center justify-center text-xl font-extrabold
+                      ${state.pinInput.length > i ? 'border-emerald-500 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50'}">
+                      ${state.pinInput.length > i ? '●' : ''}
+                    </div>
+                  `).join('')}
+                </div>
+                <div class="grid grid-cols-3 gap-2">
+                  ${[1,2,3,4,5,6,7,8,9].map(n => `<button onclick="handlePinDigit('${n}')" class="h-14 rounded-2xl bg-slate-50 hover:bg-slate-100 text-xl font-bold text-slate-800">${n}</button>`).join('')}
+                  <button onclick="state.pinInput=''; render();" class="h-14 rounded-2xl bg-slate-50 text-xs font-bold text-slate-500">초기화</button>
+                  <button onclick="handlePinDigit('0')" class="h-14 rounded-2xl bg-slate-50 hover:bg-slate-100 text-xl font-bold text-slate-800">0</button>
+                  <button onclick="handlePinBackspace()" class="h-14 rounded-2xl bg-slate-50 text-slate-600 flex items-center justify-center"><i class="fa-solid fa-delete-left"></i></button>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    /**
+     * ============================================================================
+     * VIEW 2: Staff Dashboard
+     * ============================================================================
+     */
+    function renderStaffWorkLogTab(staff) {
+      const dateStr = state.worklogDate || getTodayDateStr();
+      const log = getOrCreateWorkLogDraft(staff, dateStr);
+      const tpl = getTemplateObj(log.templateId);
+      const items = tpl ? tpl.items : [];
+      const checkedCount = (log.checkedIds || []).length;
+      const pct = items.length ? Math.round((checkedCount / items.length) * 100) : 0;
+      const cashTotal = calculateCashTotal(log.cash);
+
+      return `
+        <section class="bg-white rounded-3xl p-4 sm:p-5 shadow-xs border border-slate-200/70 space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+            <div class="flex items-center gap-2">
+              <input type="date" value="${dateStr}" onchange="state.worklogDate=this.value; render();"
+                class="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-extrabold text-slate-800">
+              ${log.saved ? `<span class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-extrabold">저장됨 (${log.savedAt})</span>` : `<span class="px-2 py-1 rounded-lg bg-amber-50 text-amber-700 text-[11px] font-bold">미저장</span>`}
+            </div>
+            <select onchange="changeWorkLogTemplate('${staff.id}', '${dateStr}', this.value)"
+              class="px-3 py-1.5 bg-blue-50 border border-blue-200 rounded-xl text-xs font-extrabold text-blue-700">
+              ${['1', '2', '3'].map(slot => `<option value="${slot}" ${log.templateId === slot ? 'selected' : ''}>${escapeHtml(state.data.templates[slot]?.name || `양식 ${slot}`)}</option>`).join('')}
+            </select>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between text-xs font-extrabold">
+              <span class="text-slate-700">업무 체크 진행률</span>
+              <span class="text-blue-600">${checkedCount} / ${items.length} (${pct}%)</span>
+            </div>
+            <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+              <div class="h-full bg-blue-600 rounded-full transition-all duration-300" style="width:${pct}%"></div>
+            </div>
+          </div>
+
+          <div class="divide-y divide-slate-100 border border-slate-200/80 rounded-2xl overflow-hidden">
+            ${items.map((item, idx) => {
+              const isChecked = (log.checkedIds || []).includes(item.id);
+              return `
+                <button type="button" onclick="toggleWorkLogCheck('${staff.id}', '${dateStr}', '${item.id}')"
+                  class="w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left transition
+                    ${isChecked ? 'bg-blue-50/40' : item.highlight ? 'bg-cyan-50/50' : 'bg-white'} hover:bg-slate-50">
+                  <div class="flex items-start gap-2.5">
+                    <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 mt-0.5
+                      ${item.highlight ? 'bg-cyan-500 text-white' : 'bg-slate-100 text-slate-600'}">
+                      ${escapeHtml(item.cat || String(idx + 1))}
+                    </span>
+                    <span class="text-xs sm:text-sm font-semibold leading-snug ${isChecked ? 'line-through text-slate-400' : 'text-slate-800'}">
+                      ${escapeHtml(item.text)}
+                    </span>
+                  </div>
+                  <div class="w-7 h-7 rounded-xl border-2 flex items-center justify-center shrink-0 transition
+                    ${isChecked ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300 bg-white text-transparent'}">
+                    <i class="fa-solid fa-check text-xs"></i>
+                  </div>
+                </button>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="space-y-2">
+            <div class="text-xs font-extrabold text-orange-700 bg-orange-50 px-3 py-2 rounded-xl border border-orange-200/70">
+              <i class="fa-solid fa-dumbbell mr-1"></i>기구를 닦아주세요 (닦은 기구 4개 이름 작성)
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              ${[0, 1, 2, 3].map(i => `
+                <input type="text" id="wl-eq-${i}" value="${escapeHtml((log.equipments && log.equipments[i]) || '')}" placeholder="기구 ${i + 1} (예: 벤치프레스)"
+                  class="px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:outline-none focus:border-blue-500">
+              `).join('')}
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-extrabold text-slate-700 mb-1.5">기타 전달사항 / 메모</label>
+            <textarea id="wl-memo" rows="2" placeholder="예: 실내 환기 완료, 특이사항 없음"
+              class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-semibold focus:bg-white focus:outline-none focus:border-blue-500">${escapeHtml(log.memo || '')}</textarea>
+          </div>
+
+          <div class="rounded-2xl border-2 ${log.skipCash ? 'border-slate-200 bg-slate-50' : 'border-amber-300 bg-amber-50/30'} p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="text-sm font-extrabold text-slate-900">
+                <i class="fa-solid fa-coins text-amber-500 mr-1.5"></i>현금 시제 입력
+              </div>
+              <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-slate-200 cursor-pointer shadow-xs">
+                <input type="checkbox" ${log.skipCash ? 'checked' : ''} onchange="toggleSkipCash('${staff.id}', '${dateStr}', this.checked)"
+                  class="w-4 h-4 accent-slate-800 rounded">
+                <span class="text-xs font-extrabold text-slate-700">시제 체크 X (관리 안 함)</span>
+              </label>
+            </div>
+
+            ${!log.skipCash ? `
+              <div class="space-y-2">
+                ${CASH_DENOMS.map(d => {
+                  const cnt = (log.cash && log.cash[d.key]) || 0;
+                  return `
+                    <div class="grid grid-cols-12 items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200/70">
+                      <div class="col-span-4 text-xs font-extrabold text-slate-700">${d.label}</div>
+                      <div class="col-span-4 flex items-center gap-1">
+                        <input type="number" min="0" inputmode="numeric" value="${cnt === 0 ? '' : cnt}" placeholder="0"
+                          oninput="updateCashCount('${staff.id}', '${dateStr}', '${d.key}', this.value)"
+                          class="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-center text-sm font-extrabold focus:bg-white focus:border-amber-500 focus:outline-none">
+                        <span class="text-[11px] font-bold text-slate-400">개</span>
+                      </div>
+                      <div id="cash-sub-${d.key}" class="col-span-4 text-right text-xs font-extrabold text-slate-800">
+                        ${formatWon(cnt * d.value)}
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+              <div class="bg-amber-300 text-slate-950 rounded-xl px-4 py-3 flex items-center justify-between shadow-xs">
+                <span class="text-xs sm:text-sm font-extrabold">총 현금 시제 합계</span>
+                <span id="cash-grand-total" class="text-base sm:text-lg font-black">${formatWon(cashTotal)}</span>
+              </div>
+            ` : `
+              <div class="text-xs text-slate-500 font-semibold py-2 text-center">
+                시제 관리 대상이 아니므로 시제 입력을 건너뜁니다. 아래 저장 버튼을 눌러주세요.
+              </div>
+            `}
+          </div>
+
+          <button onclick="saveWorkLogComplete('${staff.id}', '${dateStr}')"
+            class="w-full py-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-sm shadow-lg shadow-blue-600/20 flex items-center justify-center gap-2">
+            <i class="fa-solid fa-floppy-disk"></i> 업무일지 · 시제 저장하기
+          </button>
+        </section>
+      `;
+    }
+
+    function renderStaffDashboard() {
+      const staff = state.data.staffList.find(s => s.id === state.session.userId);
+      if (!staff) { logout(); return ''; }
+
+      const calc = calculateStaffPayroll(staff, state.currentYear, state.currentMonth);
+      const displayPay = state.applyTax33 ? calc.netPay33 : calc.totalPay;
+      const branchName = getBranchName(staff.branchId);
+      const firstDay = new Date(state.currentYear, state.currentMonth - 1, 1).getDay();
+      const daysInMonth = new Date(state.currentYear, state.currentMonth, 0).getDate();
+      const weekdays = ['일','월','화','수','목','금','토'];
+
+      let calendarCells = '';
+      for (let i = 0; i < firstDay; i++) calendarCells += `<div class="calendar-cell bg-slate-50/60 rounded-xl"></div>`;
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dateStr = formatDateKey(state.currentYear, state.currentMonth, d);
+        const entry = state.data.staffLogs[`${staff.id}_${dateStr}`];
+        const has = entry && Number(entry.hours) > 0;
+        const hasWL = state.data.workLogs[`${staff.id}_${dateStr}`]?.saved;
+        const dow = (firstDay + d - 1) % 7;
+        calendarCells += `
+          <button onclick="openStaffLogModal('${staff.id}', '${dateStr}')"
+            class="calendar-cell flex flex-col justify-between p-1.5 rounded-xl border text-left transition
+              ${has ? 'bg-blue-50/70 border-blue-200 hover:border-blue-400' : 'bg-white border-slate-100 hover:border-slate-300'}">
+            <div class="flex items-center justify-between w-full">
+              <span class="text-xs font-bold ${dow === 0 ? 'text-rose-500' : dow === 6 ? 'text-blue-500' : 'text-slate-700'}">${d}</span>
+              ${hasWL ? `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500" title="업무일지 완료"></span>` : ''}
+            </div>
+            ${has ? `<div class="inline-block px-1.5 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-bold">${entry.hours}h</div>` : ''}
+          </button>
+        `;
+      }
+
+      return `
+        <header class="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/70 px-4 py-3">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <div class="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center font-extrabold text-xs"><i class="fa-solid fa-briefcase-clock"></i></div>
+              <span class="font-extrabold text-slate-900">모두의 근무</span>
+              <span class="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[11px] font-bold">${escapeHtml(branchName)}</span>
+            </div>
+            <button onclick="logout()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold">
+              역할 전환 / 로그아웃
+            </button>
+          </div>
+        </header>
+
+        <main class="flex-1 px-4 py-4 space-y-4">
+          ${renderPaymentBanners(staff.id, 'staff')}
+
+          <!-- Missing Hire Date Alert Badge -->
+          ${!staff.hireDate ? `
+            <button onclick="openDetailedProfileModal('staff', '${staff.id}', false)"
+              class="w-full bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-2xl p-3.5 flex items-center justify-between text-left transition">
+              <div class="flex items-center gap-2.5">
+                <span class="w-8 h-8 rounded-xl bg-amber-200 text-amber-800 flex items-center justify-center text-sm shrink-0"><i class="fa-solid fa-calendar-plus"></i></span>
+                <div>
+                  <div class="text-xs sm:text-sm font-extrabold text-amber-900">입사날짜를 적어주세요!</div>
+                  <div class="text-[11px] text-amber-700">상세정보 등록하기를 눌러 입사날짜·연락처·계좌를 확인하세요.</div>
+                </div>
+              </div>
+              <span class="px-2.5 py-1.5 rounded-xl bg-amber-500 text-white text-xs font-extrabold shrink-0">등록하기</span>
+            </button>
+          ` : ''}
+
+          <!-- Top Summary Card -->
+          <section class="bg-white rounded-3xl p-4 sm:p-5 shadow-xs border border-slate-200/70 space-y-3.5">
+            <div class="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="text-lg font-extrabold text-slate-900">${escapeHtml(staff.name)}</span>
+                  <span class="text-[11px] font-bold text-slate-400">시급 ${staff.hourlyWage.toLocaleString()}원</span>
+                </div>
+                <div class="text-[11px] font-semibold text-slate-600 mt-1 space-y-0.5">
+                  <div><i class="fa-solid fa-building-columns text-slate-400 w-4"></i>${escapeHtml(staff.bankName)} ${escapeHtml(staff.accountNumber)}</div>
+                  <div>
+                    <i class="fa-solid fa-phone text-slate-400 w-4"></i>${escapeHtml(staff.phone || '전화번호 미등록')}
+                    <span class="mx-1.5 text-slate-300">|</span>
+                    <i class="fa-regular fa-calendar text-slate-400 mr-1"></i>입사: <strong class="${staff.hireDate ? 'text-slate-700' : 'text-rose-500'}">${escapeHtml(staff.hireDate || '입사날짜 미등록')}</strong>
+                  </div>
+                </div>
+              </div>
+              <button onclick="openDetailedProfileModal('staff', '${staff.id}', false)"
+                class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center gap-1.5 shrink-0">
+                <i class="fa-solid fa-id-card"></i> 상세정보 등록/수정하기
+              </button>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2.5">
+              <div class="bg-slate-50 rounded-2xl p-3">
+                <div class="text-[11px] font-bold text-slate-400">이번달 총 시간</div>
+                <div class="text-sm sm:text-lg font-extrabold text-slate-900 mt-0.5">${calc.totalHours}시간</div>
+              </div>
+              <div class="bg-blue-50/70 rounded-2xl p-3">
+                <div class="text-[11px] font-bold text-blue-600">${state.applyTax33 ? '실수령(3.3%)' : '총 금액'}</div>
+                <div class="text-sm sm:text-lg font-extrabold text-blue-700 mt-0.5">${formatWon(displayPay)}</div>
+              </div>
+              <div class="bg-emerald-50/70 rounded-2xl p-3">
+                <div class="text-[11px] font-bold text-emerald-700">주휴수당(${calc.qualifyingWeeks}주)</div>
+                <div class="text-sm sm:text-lg font-extrabold text-emerald-700 mt-0.5">${formatWon(calc.holidayPay)}</div>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <div class="text-[11px] text-slate-500 flex items-center gap-1.5">
+                <i class="fa-regular fa-calendar-check text-blue-500"></i>
+                <span>기본 월급날짜는 매달 <strong>5일</strong>입니다. 주말·공휴일이 끼어있으면 그 뒤에 입금됩니다.</span>
+              </div>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer shrink-0">
+                <input type="checkbox" ${state.applyTax33 ? 'checked' : ''} onchange="state.applyTax33=this.checked; render();" class="w-3.5 h-3.5 accent-blue-600 rounded">
+                <span class="text-[11px] font-bold text-slate-600">3.3% 공제 적용</span>
+              </label>
+            </div>
+          </section>
+
+          ${renderAttendanceCard('staff', staff.id)}
+
+          <!-- 2 Category Tabs Above Calendar -->
+          <div class="grid grid-cols-2 gap-2 bg-slate-200/70 p-1.5 rounded-2xl">
+            <button onclick="state.staffTab='calendar'; render();"
+              class="py-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition ${state.staffTab === 'calendar' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'}">
+              📅 근무 달력
+            </button>
+            <button onclick="state.staffTab='worklog'; render();"
+              class="py-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition ${state.staffTab === 'worklog' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-500'}">
+              📋 업무일지 · 시제
+            </button>
+          </div>
+
+          ${state.staffTab === 'calendar' ? `
+            <section class="bg-white rounded-3xl p-4 sm:p-5 shadow-xs border border-slate-200/70">
+              <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2">
+                  <button onclick="changeMonth(-1)" class="w-8 h-8 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center"><i class="fa-solid fa-chevron-left text-xs"></i></button>
+                  <h2 class="text-base font-extrabold text-slate-900 px-1">${state.currentYear}년 ${state.currentMonth}월</h2>
+                  <button onclick="changeMonth(1)" class="w-8 h-8 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center"><i class="fa-solid fa-chevron-right text-xs"></i></button>
+                </div>
+                <span class="text-[11px] text-slate-400">초록점 = 업무일지 완료</span>
+              </div>
+              <div class="grid grid-cols-7 gap-1 mb-1.5">
+                ${weekdays.map((w, i) => `<div class="text-center text-[11px] font-bold ${i===0?'text-rose-500':i===6?'text-blue-500':'text-slate-400'}">${w}</div>`).join('')}
+              </div>
+              <div class="grid grid-cols-7 gap-1">${calendarCells}</div>
+
+              <div class="mt-4 pt-4 border-t border-slate-100">
+                <button onclick="state.showWeeklyDetail=!state.showWeeklyDetail; render();" class="w-full flex items-center justify-between text-xs font-extrabold text-slate-700">
+                  <span><i class="fa-solid fa-calculator text-emerald-600 mr-1.5"></i>법적 주휴수당 주차별 계산 내역 (주 15시간 이상)</span>
+                  <i class="fa-solid fa-chevron-${state.showWeeklyDetail ? 'up' : 'down'} text-slate-400"></i>
+                </button>
+                ${state.showWeeklyDetail ? `
+                  <div class="mt-3 space-y-2">
+                    ${calc.weeks.length > 0 ? calc.weeks.map(w => `
+                      <div class="p-3 rounded-2xl text-xs flex items-center justify-between ${w.qualified ? 'bg-emerald-50 border border-emerald-200/70' : 'bg-slate-50 border border-slate-100'}">
+                        <div><span class="font-bold text-slate-800">${w.label}</span> <span class="text-slate-500 ml-1">주 ${w.weekHours}시간</span></div>
+                        <span class="font-extrabold ${w.qualified ? 'text-emerald-700' : 'text-slate-400'}">${w.qualified ? `+${formatWon(w.pay)}` : '15시간 미만'}</span>
+                      </div>
+                    `).join('') : `<div class="text-xs text-slate-400 py-2">기록된 근무 주차가 없습니다.</div>`}
+                  </div>
+                ` : ''}
+              </div>
+            </section>
+          ` : renderStaffWorkLogTab(staff)}
+        </main>
+      `;
+    }
+
+    /**
+     * ============================================================================
+     * VIEW 3: Trainer Dashboard
+     * ============================================================================
+     */
+    function renderTrainerDashboard() {
+      const tr = state.data.trainers.find(t => t.id === state.session.userId);
+      if (!tr) { logout(); return ''; }
+
+      const calc = calculateTrainerPayroll(tr.id, state.currentYear, state.currentMonth);
+      const myMembers = state.data.trainerMembers.filter(m => m.trainerId === tr.id);
+      const firstDay = new Date(state.currentYear, state.currentMonth - 1, 1).getDay();
+      const daysInMonth = new Date(state.currentYear, state.currentMonth, 0).getDate();
+      const weekdays = ['일','월','화','수','목','금','토'];
+
+      let calendarCells = '';
+      for (let i = 0; i < firstDay; i++) calendarCells += `<div class="calendar-cell bg-slate-50/60 rounded-xl"></div>`;
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dateStr = formatDateKey(state.currentYear, state.currentMonth, d);
+        const daySessions = calc.sessions.filter(s => s.date === dateStr);
+        const dow = (firstDay + d - 1) % 7;
+        calendarCells += `
+          <button onclick="openSessionLogModal('${tr.id}', '${dateStr}')"
+            class="calendar-cell flex flex-col justify-between p-1.5 rounded-xl border text-left transition
+              ${daySessions.length > 0 ? 'bg-violet-50/70 border-violet-200' : 'bg-white border-slate-100'}">
+            <span class="text-xs font-bold ${dow === 0 ? 'text-rose-500' : dow === 6 ? 'text-blue-500' : 'text-slate-700'}">${d}</span>
+            ${daySessions.length > 0 ? `<div class="inline-block px-1.5 py-0.5 rounded-md bg-violet-600 text-white text-[10px] font-bold">${daySessions.length}건</div>` : ''}
+          </button>
+        `;
+      }
+
+      return `
+        <header class="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/70 px-4 py-3">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <div class="w-8 h-8 rounded-xl bg-violet-600 text-white flex items-center justify-center font-extrabold text-xs"><i class="fa-solid fa-dumbbell"></i></div>
+              <span class="font-extrabold text-slate-900">모두의 근무</span>
+              <span class="px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 text-[11px] font-bold">트레이너</span>
+            </div>
+            <button onclick="logout()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold">역할 전환 / 로그아웃</button>
+          </div>
+        </header>
+
+        <main class="flex-1 px-4 py-4 space-y-4">
+          <!-- Admin Top Quick Registration Bar -->
+          <div class="grid grid-cols-2 gap-2.5">
+            <button onclick="openAdminAddStaffModal()"
+              class="py-3 px-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-xs transition">
+              <i class="fa-solid fa-user-plus"></i> + 직원 등록하기
+            </button>
+            <button onclick="openAdminAddTrainerModal()"
+              class="py-3 px-3 rounded-2xl bg-violet-600 hover:bg-violet-700 text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-xs transition">
+              <i class="fa-solid fa-dumbbell"></i> + 트레이너 등록하기
+            </button>
+          </div>
+
+          <!-- TAB 1: 급여 정산 & 인원관리 -->
+          ${state.adminTab === 'payroll' ? `
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl px-4 py-3 border border-slate-200/70">
+              <div class="flex items-center gap-2">
+                <button onclick="changeMonth(-1)" class="w-8 h-8 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center"><i class="fa-solid fa-chevron-left text-xs"></i></button>
+                <span class="text-sm font-extrabold text-slate-900">기준월: ${curYear}년 ${curMonth}월</span>
+                <button onclick="changeMonth(1)" class="w-8 h-8 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center"><i class="fa-solid fa-chevron-right text-xs"></i></button>
+              </div>
+              <div class="flex gap-1 bg-slate-100 p-1 rounded-xl">
+                <button onclick="state.adminPayrollSub='staff'; render();" class="px-3 py-1 rounded-lg text-xs font-extrabold ${state.adminPayrollSub === 'staff' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'}">직원</button>
+                <button onclick="state.adminPayrollSub='trainer'; render();" class="px-3 py-1 rounded-lg text-xs font-extrabold ${state.adminPayrollSub === 'trainer' ? 'bg-white text-violet-700 shadow-xs' : 'text-slate-500'}">트레이너</button>
+              </div>
+            </div>
+
+            ${state.adminPayrollSub === 'staff' ? `
+              <div class="flex flex-wrap gap-1.5">
+                <button onclick="state.adminBranchFilter='all'; render();" class="px-3.5 py-1.5 rounded-xl text-xs font-bold ${state.adminBranchFilter === 'all' ? 'bg-slate-900 text-white' : 'bg-white text-slate-600 border border-slate-200'}">전체 지점</button>
+                ${state.data.branches.map(b => `
+                  <button onclick="state.adminBranchFilter='${b.id}'; render();" class="px-3.5 py-1.5 rounded-xl text-xs font-bold ${state.adminBranchFilter === b.id ? 'bg-emerald-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}">${escapeHtml(b.name)}</button>
+                `).join('')}
+              </div>
+
+              <div class="space-y-3">
+                ${filteredStaff.map(st => {
+                  const prevCalc = calculateStaffPayroll(st, prev.year, prev.month);
+                  const curCalc = calculateStaffPayroll(st, curYear, curMonth);
+                  const prevPaid = Boolean(state.data.payments[`${st.id}_${getMonthKey(prev.year, prev.month)}`]?.paid);
+                  const effSlot = getEffectiveTemplateSlotForStaff(st);
+                  return `
+                    <div class="bg-white rounded-3xl border border-slate-200/80 p-4 sm:p-5 shadow-xs space-y-3">
+                      <div class="flex flex-wrap items-start justify-between gap-2">
+                        <div onclick="openAdminDetailModal('staff', '${st.id}')" class="cursor-pointer">
+                          <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="text-base font-extrabold text-slate-900">${escapeHtml(st.name)}</span>
+                            <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-bold">${escapeHtml(getBranchName(st.branchId))}</span>
+                            <span class="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-bold">양식 ${effSlot}</span>
+                          </div>
+                          <div class="text-[11px] text-slate-500 mt-1">
+                            ${escapeHtml(st.bankName)} ${escapeHtml(st.accountNumber)} · 시급 ${st.hourlyWage.toLocaleString()}원
+                          </div>
+                          <div class="text-[11px] text-slate-400 mt-0.5">
+                            전화: ${escapeHtml(st.phone || '미등록')} · 입사일: <span class="${st.hireDate ? 'text-slate-600 font-semibold' : 'text-rose-500 font-bold'}">${escapeHtml(st.hireDate || '미등록')}</span>
+                          </div>
+                        </div>
+                        <button onclick="openDetailedProfileModal('staff', '${st.id}', true)"
+                          class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold shrink-0">
+                          <i class="fa-solid fa-pen mr-1"></i>상세정보 수정
+                        </button>
+                      </div>
+
+                      <div class="p-3.5 rounded-2xl ${prevPaid ? 'bg-emerald-50/70 border border-emerald-200' : 'bg-slate-50 border border-slate-200/70'} flex items-center justify-between">
+                        <div>
+                          <div class="text-[11px] font-bold ${prevPaid ? 'text-emerald-700' : 'text-slate-500'}">전달 (${prev.month}월 확정 · ${prevCalc.totalHours}h)</div>
+                          <div class="text-base font-extrabold text-slate-900">${formatWon(prevCalc.totalPay)}</div>
+                        </div>
+                        <button onclick="togglePaymentStatus('${st.id}', ${prev.year}, ${prev.month})"
+                          class="px-3.5 py-2 rounded-xl text-xs font-extrabold ${prevPaid ? 'bg-emerald-600 text-white' : 'bg-blue-600 text-white'}">
+                          ${prevPaid ? '입금완료 ✓' : '입금완료'}
+                        </button>
+                      </div>
+                      <div onclick="openAdminDetailModal('staff', '${st.id}')" class="p-3.5 rounded-2xl bg-blue-50/40 border border-blue-100 flex items-center justify-between cursor-pointer">
+                        <div>
+                          <div class="text-[11px] font-bold text-blue-600">이번달 (${curMonth}월 중간정산)</div>
+                          <div class="text-xs text-slate-600">현재 <strong>${curCalc.totalHours}시간</strong> (주휴 ${formatWon(curCalc.holidayPay)})</div>
+                        </div>
+                        <div class="text-base font-extrabold text-blue-700">${formatWon(curCalc.totalPay)}</div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            ` : `
+              <div class="space-y-3">
+                ${state.data.trainers.map(tr => {
+                  const prevCalc = calculateTrainerPayroll(tr.id, prev.year, prev.month);
+                  const curCalc = calculateTrainerPayroll(tr.id, curYear, curMonth);
+                  const prevPaid = Boolean(state.data.payments[`${tr.id}_${getMonthKey(prev.year, prev.month)}`]?.paid);
+                  return `
+                    <div class="bg-white rounded-3xl border border-slate-200/80 p-4 sm:p-5 shadow-xs space-y-3">
+                      <div class="flex flex-wrap items-start justify-between gap-2">
+                        <div onclick="openAdminDetailModal('trainer', '${tr.id}')" class="cursor-pointer">
+                          <div class="flex items-center gap-2">
+                            <span class="text-base font-extrabold text-slate-900">${escapeHtml(tr.name)} 트레이너</span>
+                            <span class="px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 text-[11px] font-bold">매달 10일</span>
+                          </div>
+                          <div class="text-[11px] text-slate-500 mt-1">${escapeHtml(tr.bankName)} ${escapeHtml(tr.accountNumber)}</div>
+                          <div class="text-[11px] text-slate-400 mt-0.5">
+                            전화: ${escapeHtml(tr.phone || '미등록')} · 입사일: <span class="${tr.hireDate ? 'text-slate-600 font-semibold' : 'text-rose-500 font-bold'}">${escapeHtml(tr.hireDate || '미등록')}</span>
+                          </div>
+                        </div>
+                        <button onclick="openDetailedProfileModal('trainer', '${tr.id}', true)"
+                          class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold shrink-0">
+                          <i class="fa-solid fa-pen mr-1"></i>상세정보 수정
+                        </button>
+                      </div>
+                      <div class="p-3.5 rounded-2xl ${prevPaid ? 'bg-emerald-50/70 border border-emerald-200' : 'bg-slate-50 border border-slate-200/70'} flex items-center justify-between">
+                        <div>
+                          <div class="text-[11px] font-bold ${prevPaid ? 'text-emerald-700' : 'text-slate-500'}">전달 (${prev.month}월 확정 · ${prevCalc.totalCount}회)</div>
+                          <div class="text-base font-extrabold text-slate-900">${formatWon(prevCalc.totalFee)}</div>
+                        </div>
+                        <button onclick="togglePaymentStatus('${tr.id}', ${prev.year}, ${prev.month})"
+                          class="px-3.5 py-2 rounded-xl text-xs font-extrabold ${prevPaid ? 'bg-emerald-600 text-white' : 'bg-violet-600 text-white'}">
+                          ${prevPaid ? '입금완료 ✓' : '입금완료'}
+                        </button>
+                      </div>
+                      <div onclick="openAdminDetailModal('trainer', '${tr.id}')" class="p-3.5 rounded-2xl bg-violet-50/40 border border-violet-100 flex items-center justify-between cursor-pointer">
+                        <div>
+                          <div class="text-[11px] font-bold text-violet-600">이번달 (${curMonth}월 중간정산)</div>
+                          <div class="text-xs text-slate-600">현재 <strong>${curCalc.totalCount}회</strong> 수업 완료</div>
+                        </div>
+                        <div class="text-base font-extrabold text-violet-700">${formatWon(curCalc.totalFee)}</div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `}
+          ` : ''}
+
+          <!-- TAB 2: 통합 양식 관리 (1·2·3) -->
+          ${state.adminTab === 'templates' ? renderAdminTemplatesTab() : ''}
+
+          <!-- TAB 3: 업무일지 · 시제 확인 -->
+          ${state.adminTab === 'worklogs' ? `
+            <div class="bg-white rounded-3xl p-5 border border-slate-200/80 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="text-base font-extrabold text-slate-900">직원 업무일지 · 시제 확인</h3>
+                <input type="date" value="${state.adminWorklogDate}" onchange="state.adminWorklogDate=this.value; render();"
+                  class="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-extrabold text-slate-800">
+              </div>
+
+              <div class="space-y-3">
+                ${state.data.staffList.map(st => {
+                  const log = state.data.workLogs[`${st.id}_${state.adminWorklogDate}`];
+                  if (!log || !log.saved) {
+                    return `
+                      <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/70 flex items-center justify-between">
+                        <div>
+                          <span class="font-extrabold text-slate-800 text-sm">${escapeHtml(st.name)}</span>
+                          <span class="text-xs text-slate-400 ml-1.5">${escapeHtml(getBranchName(st.branchId))}</span>
+                        </div>
+                        <span class="px-2.5 py-1 rounded-lg bg-slate-200 text-slate-500 text-xs font-bold">미제출</span>
+                      </div>
+                    `;
+                  }
+                  const tpl = getTemplateObj(log.templateId);
+                  const items = tpl ? tpl.items : [];
+                  const checkedCount = (log.checkedIds || []).length;
+                  const pct = items.length ? Math.round((checkedCount / items.length) * 100) : 0;
+                  const cashTotal = calculateCashTotal(log.cash);
+                  const eqList = (log.equipments || []).filter(Boolean);
+
+                  return `
+                    <div class="p-4 rounded-2xl bg-white border border-emerald-200 shadow-xs space-y-2.5">
+                      <div class="flex items-center justify-between">
+                        <div>
+                          <span class="font-extrabold text-slate-900 text-sm">${escapeHtml(st.name)}</span>
+                          <span class="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[11px] font-bold ml-1">${escapeHtml(getBranchName(st.branchId))}</span>
+                        </div>
+                        <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-extrabold">완료 ${checkedCount}/${items.length} (${pct}%)</span>
+                      </div>
+                      <div class="grid grid-cols-2 gap-2 text-xs">
+                        <div class="bg-amber-50/70 rounded-xl p-2.5">
+                          <div class="text-[10px] font-bold text-amber-700">현금 시제</div>
+                          <div class="font-extrabold text-slate-900 mt-0.5">${log.skipCash ? '시제 체크 X' : formatWon(cashTotal)}</div>
+                        </div>
+                        <div class="bg-slate-50 rounded-xl p-2.5">
+                          <div class="text-[10px] font-bold text-slate-500">제출 시각</div>
+                          <div class="font-extrabold text-slate-900 mt-0.5">${log.savedAt || '-'}</div>
+                        </div>
+                      </div>
+                      ${eqList.length > 0 ? `<div class="text-xs text-slate-600"><strong>닦은 기구:</strong> ${escapeHtml(eqList.join(', '))}</div>` : ''}
+                      ${log.memo ? `<div class="text-xs text-slate-600 bg-slate-50 p-2.5 rounded-xl"><strong>메모:</strong> ${escapeHtml(log.memo)}</div>` : ''}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- TAB 4: 오늘 출근 인증 갤러리 -->
+          ${state.adminTab === 'photos' ? `
+            <div class="bg-white rounded-3xl p-5 border border-slate-200/80 space-y-4">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h3 class="text-base font-extrabold text-slate-900">오늘(${today}) 출근 인증 사진</h3>
+                  <p class="text-xs text-slate-500 mt-0.5">전날 출근 사진은 다음날 자동 삭제되어 용량이 쌓이지 않습니다.</p>
+                </div>
+                <span class="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-extrabold">${todayPhotos.length}건</span>
+              </div>
+
+              ${todayPhotos.length > 0 ? `
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  ${todayPhotos.map(p => `
+                    <div class="rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 shadow-xs">
+                      <img src="${p.photoDataUrl}" alt="${escapeHtml(p.name)} 출근 사진" class="w-full h-48 object-cover bg-black">
+                      <div class="p-3 flex items-center justify-between">
+                        <div>
+                          <div class="text-sm font-extrabold text-slate-900">${escapeHtml(p.name)} <span class="text-xs font-bold text-blue-600">${escapeHtml(p.branchName)}</span></div>
+                          <div class="text-[11px] text-slate-500">${p.time} 출근 인증</div>
+                        </div>
+                        <button onclick="downloadPhoto('${p.photoDataUrl}', '${escapeHtml(p.photoFilename || `${p.name}_${p.date}.png`)}')" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700">
+                          <i class="fa-solid fa-download"></i>
+                        </button>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : `
+                <div class="py-12 text-center text-slate-400 space-y-2">
+                  <i class="fa-regular fa-images text-3xl"></i>
+                  <div class="text-xs font-semibold">오늘 업로드된 출근 인증 사진이 아직 없습니다.</div>
+                </div>
+              `}
+            </div>
+          ` : ''}
+
+          <!-- TAB 5: 설정 (지점 추가/삭제, PIN, JSON 백업/복원) -->
+          ${state.adminTab === 'settings' ? `
+            <section class="bg-white rounded-3xl p-5 border border-slate-200/80 space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h3 class="text-sm font-extrabold text-slate-900">지점 관리 (추가 / 삭제)</h3>
+                  <p class="text-[11px] text-slate-400 mt-0.5">새 지점을 추가하거나 사용하지 않는 지점을 삭제합니다.</p>
+                </div>
+                <button onclick="openAddBranchModal()" class="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold shrink-0">+ 지점 추가</button>
+              </div>
+              <div class="space-y-2">
+                ${state.data.branches.map(b => {
+                  const staffCount = state.data.staffList.filter(s => s.branchId === b.id).length;
+                  return `
+                    <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                      <div class="flex items-center gap-2">
+                        <span class="text-xs sm:text-sm font-extrabold text-slate-800">${escapeHtml(b.name)}</span>
+                        <span class="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[11px] font-bold text-slate-500">직원 ${staffCount}명</span>
+                      </div>
+                      <button onclick="openDeleteBranchModal('${b.id}')"
+                        class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200/80 text-xs font-extrabold transition flex items-center gap-1">
+                        <i class="fa-regular fa-trash-can"></i><span>지점 삭제</span>
+                      </button>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </section>
+
+            <section class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div class="bg-white rounded-3xl p-5 border border-slate-200/80 space-y-3">
+                <h3 class="text-sm font-extrabold text-slate-900">관리자 비밀번호 (4자리)</h3>
+                <input type="text" maxlength="4" inputmode="numeric" id="admin-pin-input" value="${escapeHtml(state.data.adminPin)}"
+                  class="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-center text-base font-extrabold tracking-widest">
+                <button onclick="updateAdminPin()" class="w-full py-3 rounded-2xl bg-emerald-600 text-white text-xs font-bold">비밀번호 변경</button>
+              </div>
+
+              <div class="bg-white rounded-3xl p-5 border border-slate-200/80 space-y-3">
+                <h3 class="text-sm font-extrabold text-slate-900">데이터 백업 / 복원 (JSON)</h3>
+                <p class="text-[11px] text-slate-500">전체 데이터를 파일로 안전하게 백업하거나 복원합니다.</p>
+                <div class="grid grid-cols-2 gap-2">
+                  <button onclick="exportDataJson()" class="py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold">백업 다운로드</button>
+                  <label class="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold text-center cursor-pointer">
+                    백업 불러오기
+                    <input type="file" accept=".json" class="hidden" onchange="importDataJson(event)">
+                  </label>
+                </div>
+                <button onclick="resetAllData()" class="w-full py-2.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold">샘플 데이터 초기화</button>
+              </div>
+            </section>
+          ` : ''}
+        </main>
+      `;
+    }
+
+    function openDeleteBranchModal(branchId) {
+      if (state.data.branches.length <= 1) {
+        return showToast('최소 1개의 지점은 유지되어야 합니다.', 'error');
+      }
+      const branch = state.data.branches.find(b => b.id === branchId);
+      if (!branch) return;
+      const affiliatedStaff = state.data.staffList.filter(s => s.branchId === branchId);
+
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="modal-enter bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl space-y-4">
+            <div class="flex items-center gap-3">
+              <div class="w-11 h-11 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center text-lg shrink-0">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+              </div>
+              <div>
+                <h3 class="text-base font-extrabold text-slate-900">'${escapeHtml(branch.name)}' 지점을 삭제하시겠습니까?</h3>
+                <p class="text-xs text-slate-500 mt-0.5">삭제 후에는 복구할 수 없습니다.</p>
+              </div>
+            </div>
+            ${affiliatedStaff.length > 0 ? `
+              <div class="p-3.5 rounded-2xl bg-rose-50 border border-rose-200/80 text-xs text-rose-800 space-y-1">
+                <div class="font-extrabold">주의: 소속 직원이 ${affiliatedStaff.length}명 있습니다.</div>
+                <div>소속 직원(${escapeHtml(affiliatedStaff.map(s => s.name).join(', '))}) 및 기록도 함께 정리됩니다.</div>
+              </div>
+            ` : `
+              <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200/70 text-xs text-slate-600">
+                소속 직원이 없는 지점입니다. 안전하게 삭제할 수 있습니다.
+              </div>
+            `}
+            <div class="flex gap-2 pt-1">
+              <button onclick="closeModal()" class="flex-1 py-3 rounded-2xl bg-slate-100 text-slate-700 font-bold text-sm">취소</button>
+              <button onclick="confirmDeleteBranch('${branch.id}')" class="flex-[1.5] py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-sm">지점 삭제 확인</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function confirmDeleteBranch(branchId) {
+      const branch = state.data.branches.find(b => b.id === branchId);
+      if (!branch) return;
+      const removedStaffIds = state.data.staffList.filter(s => s.branchId === branchId).map(s => s.id);
+      state.data.branches = state.data.branches.filter(b => b.id !== branchId);
+      state.data.staffList = state.data.staffList.filter(s => s.branchId !== branchId);
+      removedStaffIds.forEach(sid => {
+        Object.keys(state.data.staffLogs).forEach(k => { if (k.startsWith(`${sid}_`)) delete state.data.staffLogs[k]; });
+        Object.keys(state.data.workLogs).forEach(k => { if (k.startsWith(`${sid}_`)) delete state.data.workLogs[k]; });
+        Object.keys(state.data.payments).forEach(k => { if (k.startsWith(`${sid}_`)) delete state.data.payments[k]; });
+        delete state.data.attendance[sid];
+      });
+      if (state.selectedBranchIdForLogin === branchId) state.selectedBranchIdForLogin = state.data.branches[0]?.id || null;
+      if (state.adminBranchFilter === branchId) state.adminBranchFilter = 'all';
+      saveData(); closeModal(); showToast(`'${branch.name}' 지점이 삭제되었습니다.`, 'info'); render();
+    }
+
+    function updateAdminPin() {
+      const val = (document.getElementById('admin-pin-input')?.value || '').trim();
+      if (!/^\d{4}$/.test(val)) return showToast('숫자 4자리를 입력해주세요.', 'error');
+      state.data.adminPin = val;
+      saveData();
+      showToast(`관리자 비밀번호가 '${val}'(으)로 변경되었습니다.`);
+    }
+
+    function exportDataJson() {
+      const blob = new Blob([JSON.stringify(state.data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `모두의근무_백업_${getTodayDateStr()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('백업 JSON 파일이 다운로드되었습니다.');
+    }
+
+    function importDataJson(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const parsed = normalizeData(JSON.parse(e.target.result));
+          state.data = parsed;
+          saveData();
+          showToast('백업 데이터가 성공적으로 복원되었습니다!');
+          render();
+        } catch (err) {
+          showToast('올바른 백업 JSON 파일이 아닙니다.', 'error');
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    function resetAllData() {
+      state.data = getDefaultData();
+      saveData();
+      showToast('초기 샘플 데이터로 복원되었습니다.');
+      render();
+    }
+
+    /**
+     * ============================================================================
+     * Main Render & Persistent Bottom Clock Loop (HH:MM Only)
+     * ============================================================================
+     */
+    function updateClocks() {
+      const bottomEl = document.getElementById('persistent-bottom-clock');
+      if (bottomEl) bottomEl.textContent = getFormattedBottomClock();
+      const camMainEl = document.getElementById('cam-live-watermark-main');
+      if (camMainEl) {
+        const prefix = camMainEl.textContent.split(' · ')[0];
+        const liveKo = formatKoreanMonthDayTime(getTodayDateStr(), getNowTimeHM());
+        camMainEl.textContent = `${prefix} · ${liveKo.fullText} 출근 완료`;
+      }
+    }
+
+    function render() {
+      const app = document.getElementById('app');
+      if (!app) return;
+
+      if (!state.session) {
+        app.innerHTML = renderLanding();
+      } else if (state.session.role === 'staff') {
+        app.innerHTML = renderStaffDashboard();
+      } else if (state.session.role === 'trainer') {
+        app.innerHTML = renderTrainerDashboard();
+      } else if (state.session.role === 'admin') {
+        app.innerHTML = renderAdminDashboard();
+      }
+      updateClocks();
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      cleanupOldCheckinPhotos();
+      initFirebaseSync();
+      render();
+      setInterval(updateClocks, 15000);
+    });
+  </script>
+</body>
+</html>
