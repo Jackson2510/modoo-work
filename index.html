@@ -93,6 +93,8 @@
     let firestoreDb = null;
     let isFirebaseReady = false;
     let isRemoteSyncing = false;
+    let hasLoadedInitialCloud = false;
+    let lastLocalMutationAt = 0;
 
     /**
      * ============================================================================
@@ -375,9 +377,12 @@
 
         firestoreDb.doc(FIRESTORE_DOC_PATH).onSnapshot((snap) => {
           if (snap.exists) {
+            // Ignore stale echo snapshots right after a local save
+            if (Date.now() - lastLocalMutationAt < 1200 && hasLoadedInitialCloud) {
+              return;
+            }
             isRemoteSyncing = true;
             const cloudData = snap.data();
-            // Keep locally captured photos if cloud payload omitted oversized images
             const localPhotos = state.data.checkinPhotos || [];
             state.data = normalizeData(cloudData);
             if ((!state.data.checkinPhotos || state.data.checkinPhotos.length === 0) && localPhotos.length > 0) {
@@ -385,14 +390,18 @@
             }
             cleanupOldCheckinPhotos();
             try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.data)); } catch (e) {}
+            hasLoadedInitialCloud = true;
+            updateSyncBadge('클라우드 실시간 연동됨', 'bg-emerald-400');
             render();
             setTimeout(() => { isRemoteSyncing = false; }, 100);
           } else {
+            hasLoadedInitialCloud = true;
             saveData();
           }
         }, (err) => {
           console.warn('Firestore snapshot warning:', err);
-          updateSyncBadge('로컬 백업 모드', 'bg-amber-400');
+          updateSyncBadge('연동 오류 (규칙확인)', 'bg-rose-400');
+          showToast('Firestore 저장 권한을 확인해주세요.', 'error');
         });
       } catch (e) {
         console.warn('Firebase init error:', e);
@@ -401,6 +410,7 @@
     }
 
     function saveData() {
+      lastLocalMutationAt = Date.now();
       cleanupOldCheckinPhotos();
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state.data));
@@ -411,12 +421,18 @@
         }
       }
       if (isFirebaseReady && firestoreDb && !isRemoteSyncing) {
-        // Cap cloud photo payload to keep Firestore document well under 1MB limit
+        updateSyncBadge('클라우드 저장 중...', 'bg-amber-400 animate-ping');
         const safePhotos = (state.data.checkinPhotos || []).slice(0, 4);
-        const payload = { ...state.data, checkinPhotos: safePhotos };
-        firestoreDb.doc(FIRESTORE_DOC_PATH).set(payload, { merge: false }).catch(err => {
-          console.warn('Firestore write warning:', err);
-        });
+        const payload = { ...state.data, checkinPhotos: safePhotos, _updatedAt: Date.now() };
+        firestoreDb.doc(FIRESTORE_DOC_PATH).set(payload, { merge: false })
+          .then(() => {
+            updateSyncBadge('클라우드 저장 완료 ✓', 'bg-emerald-400');
+          })
+          .catch(err => {
+            console.error('Firestore write error:', err);
+            updateSyncBadge('클라우드 저장 실패', 'bg-rose-500');
+            showToast('서버 저장 실패! Firebase 규칙을 확인해주세요.', 'error');
+          });
       }
     }
 
@@ -1320,7 +1336,6 @@
         if (state.pinInput.length === 4) {
           setTimeout(() => {
             if (state.pinInput === state.data.adminPin) {
-              state.data = loadData();
               saveSession({ role: 'admin' });
               state.pinInput = '';
               state.landingStep = 'category';
@@ -1695,6 +1710,7 @@
 
       const newStaff = { id: 'st_' + Date.now(), branchId: validBranchId, name, hireDate, phone, bankName, accountNumber, hourlyWage, assignedTemplate: 'global', pin };
       state.data.staffList.push(newStaff);
+      state.selectedBranchIdForLogin = validBranchId;
       state.adminBranchFilter = 'all';
       saveData(); closeModal(); loginAsStaff(newStaff.id);
     }
@@ -2754,10 +2770,25 @@
      * ============================================================================
      */
     function refreshAdminData() {
-      state.data = loadData();
-      state.adminBranchFilter = 'all';
-      showToast('최신 직원 목록을 불러왔습니다.');
-      render();
+      if (isFirebaseReady && firestoreDb) {
+        firestoreDb.doc(FIRESTORE_DOC_PATH).get().then((snap) => {
+          if (snap.exists) {
+            state.data = normalizeData(snap.data());
+            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.data)); } catch (e) {}
+          }
+          state.adminBranchFilter = 'all';
+          showToast('클라우드 최신 직원 목록을 불러왔습니다.');
+          render();
+        }).catch(() => {
+          state.data = loadData();
+          render();
+        });
+      } else {
+        state.data = loadData();
+        state.adminBranchFilter = 'all';
+        showToast('최신 직원 목록을 불러왔습니다.');
+        render();
+      }
     }
 
     function openBulkWageModal() {
